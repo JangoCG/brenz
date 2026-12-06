@@ -8,3 +8,4 @@ dist-web/
 *.p12
 *.key
 *.mobileprovision
+/build
