@@ -1,0 +1,12 @@
+{
+  "name": "@brenz/api",
+  "private": true,
+  "description": "Brenz API server (Rails, based on 37signals Fizzy via git subtree)",
+  "scripts": {
+    "dev": "bin/dev",
+    "lint": "bin/rubocop -f simple",
+    "test": "bin/rails test",
+    "ci": "bin/ci",
+    "setup": "bin/setup"
+  }
+}
