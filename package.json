@@ -2,7 +2,10 @@
   "name": "brenz",
   "private": true,
   "packageManager": "bun@1.4.4",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
@@ -11,5 +14,8 @@
   },
   "devDependencies": {
     "turbo": "^2.11.0"
-  }
+  },
+  "trustedDependencies": [
+    "electron"
+  ]
 }
