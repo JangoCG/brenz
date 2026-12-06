@@ -1,0 +1,31 @@
+{
+  "name": "@brenz/server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "bin": {
+    "brenz": "./src/bin.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/bin.ts serve",
+    "start": "bun src/bin.ts serve",
+    "lint": "tsc -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@brenz/protocol": "workspace:*",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@brenz/client": "workspace:*",
+    "@types/bun": "latest",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^6.0.0"
+  },
+  "description": "Brenz runner: engine, agents and WebSocket server. Embedded in the desktop app, or headless via `brenz serve`."
+}

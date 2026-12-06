@@ -1,58 +1,63 @@
 # Brenz
 
-Open-source, self-hostable agent orchestrator with per-thread sandbox VMs ("orbs"). Working name.
+Open-source, local-first agent orchestrator. Run coding agents (Claude Code today) in parallel threads, each in its own git worktree, on your Mac or on any machine you own. No account, no central server. Working name.
+
+## Concepts
+
+- **Runner**: a computer that runs Brenz threads. Your Mac is one ("This Mac", embedded in the desktop app). Any other box (home server, VM) becomes one with `brenz serve`. Threads on a remote runner keep going while your laptop is closed; the app catches up when it reconnects.
+- **Project**: a repository folder on a runner.
+- **Thread**: one conversation with an agent, working in its own git worktree + branch (`brenz/<id>`).
+- **Agent**: what does the work. `claude` (the official Claude Code CLI with your own login) or `demo` (scripted, for trying things out).
+
+Reach remote runners over Tailscale or any URL; each is protected by a token.
 
 ## Layout
 
 ```
 apps/
-  api/        Rails server, based on 37signals Fizzy (git subtree, see below)
-  web/        Landing page (Astro, static), brenz.app
-  desktop/    (later, Electron)
-  mobile/     (later, Expo)
-  runner/     (later, Bun, runs inside the orb VM)
-packages/     shared TS packages (later: protocol, client, ui)
+  desktop/    Electron + React app (UI based on T3 Code), embeds the local runner
+  server/     the runner: engine, agents, event log, WebSocket server, `brenz serve` CLI
+  web/        landing page (Astro)
+packages/
+  protocol/   client <-> runner contract (Zod): entities, events, commands, wire frames
+  client/     transport-agnostic client: WebSocket / in-process channels, sync + reconnect
 ```
 
-Root tooling: Bun workspaces + Turborepo. `apps/api` exposes `dev`, `lint`, `test` via a tiny `package.json`, so `bun run test` / `bun run lint` at the root also run the Rails suite and RuboCop.
+### How sync works
+
+Every change to a thread is an event with a per-thread `seq` (append-only log, think `thread_events` table). The sidebar is a second, small stream with its own global `seq`. A client loads a snapshot, then subscribes "after seq"; after a reconnect it asks for everything after the last seq it saw, so nothing is lost or applied twice. Commands (`thread.sendMessage`, `thread.interrupt`, …) are the only way to change state. The same JSON frames go over a WebSocket or an in-process loopback, so the transport can change without touching the UI.
 
 ## Getting started
 
+Needs [Bun](https://bun.sh) and, for real agent runs, the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) signed in once (`claude`).
+
 ```sh
 bun install
-cd apps/api && bin/setup     # Ruby version: see apps/api/.ruby-version
-bun run test                 # all workspaces via turbo
-bun run dev --filter=@brenz/web   # landing page on http://localhost:4321
+cd apps/desktop
+bun run dev          # Electron app with the embedded runner
+bun run dev:web      # same UI in a browser, with an in-page demo runner
 ```
 
-## apps/api and upstream Fizzy
-
-`apps/api` was imported from [basecamp/fizzy](https://github.com/basecamp/fizzy) `main` with `git subtree --squash`.
-Upstream history is collapsed into one squash commit per import/pull; our own changes live as normal commits on top.
-
-One-time setup after cloning:
+A headless runner on another machine:
 
 ```sh
-git remote add fizzy https://github.com/basecamp/fizzy.git
+bun apps/server/src/bin.ts serve --host 0.0.0.0     # prints a token
 ```
 
-Pull upstream changes:
+Then in the app: **Connect runner**, enter `hostname:4773` (e.g. the Tailscale name) and the token.
 
 ```sh
-git fetch fizzy main
-git subtree pull --prefix=apps/api fizzy main --squash -m "Merge upstream Fizzy into apps/api"
+bun run test         # all workspaces via turbo
+bun run lint         # typecheck
+cd apps/desktop && bun run dist:mac   # .dmg (on a Mac)
 ```
 
-Conflicts are resolved like a normal merge. Always use `--squash` (it must match how the subtree was added).
+Data lives in `~/.brenz` (headless) or the app's user data folder (desktop); worktrees in `~/.brenz/worktrees`.
 
-Why subtree (vs. alternatives):
-- **git subtree** (chosen): code lives directly in this repo, clone/CI/Docker need nothing special, upstream pulls are a single command.
-- **git submodule**: would only reference Fizzy; our changes would need a separate fork repo and every clone needs `--recursive`. Too much friction for code we will change heavily.
-- **Separate GitHub fork**: clean upstream sync button, but does not fit a monorepo (`apps/api` would be its own repo).
-- **One-time copy**: simplest, but loses the ability to merge upstream changes.
+## History: Fizzy
+
+An earlier plan used a central Rails server based on 37signals' [Fizzy](https://github.com/basecamp/fizzy) (imported as `apps/api` via `git subtree --squash` from Fizzy `main` at `b46f0fc`, 4 Dec 2026). It was removed when Brenz became local-first. If a hosted "Brenz Cloud" ever needs it, re-add with `git subtree add --prefix=apps/api https://github.com/basecamp/fizzy.git b46f0fc --squash` (Fizzy is under the O'Saasy license).
 
 ## License
 
-`apps/api` contains code from Fizzy, licensed under the [O'Saasy License](apps/api/LICENSE.md) (© 37signals LLC).
-The copyright notice must be kept, and the software may not be offered as a hosted/SaaS product whose primary value is Fizzy's own functionality.
-The license for Brenz's own code is not decided yet.
+The license for Brenz's own code is not decided yet. `apps/desktop` contains code adapted from T3 Code (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

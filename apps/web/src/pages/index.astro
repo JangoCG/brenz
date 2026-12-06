@@ -6,38 +6,38 @@ const repoUrl = "https://github.com/jangocg/brenz";
 const steps = [
   {
     title: "Start a thread",
-    body: "Describe the task in the desktop or mobile app. Each thread is one piece of work: a bug, a feature, a refactor.",
+    body: "Pick a project and describe the task in the desktop app. Each thread is one piece of work: a bug, a feature, a refactor.",
   },
   {
-    title: "It gets its own orb",
-    body: "Brenz boots a fresh sandbox VM for the thread on your own servers, clones the repo and starts the agent inside it.",
+    title: "It gets its own worktree",
+    body: "Brenz gives the thread its own git worktree and branch, then starts the agent there, on your Mac or on a runner you own.",
   },
   {
     title: "Review and merge",
-    body: "Follow along live, step in when the agent asks, and review the diff or pull request when it is done.",
+    body: "Follow along live, step in when the agent asks, and review the diff on the thread's branch when it is done.",
   },
 ];
 
 const features = [
   {
-    title: "One orb per thread",
-    body: "Agents work in isolated VMs, not on your laptop. Run several threads in parallel without them stepping on each other.",
+    title: "Parallel threads",
+    body: "Every thread works in its own git worktree and branch, so several agents can run at once without stepping on each other.",
   },
   {
     title: "Bring your own subscription",
-    body: "Sign in with your Claude or ChatGPT plan through the official Claude Code and Codex CLIs. No extra per-token markup.",
+    body: "Agents run through the official Claude Code CLI with your own login. No Brenz account and no extra per-token markup.",
   },
   {
-    title: "Self-hosted",
-    body: "The server, the database and the orbs all run on infrastructure you control. Your code never has to leave it.",
+    title: "Local-first",
+    body: "No central server. Threads and their history live on your machines, and your code never has to leave them.",
   },
   {
-    title: "Desktop and mobile",
-    body: "A focused app to start, watch and steer threads, on your desk or from your phone.",
+    title: "Remote runners",
+    body: "Turn a home server or VM into a runner with one command. Threads keep going while your laptop is closed, and the app catches up when you reconnect.",
   },
   {
     title: "Agent agnostic",
-    body: "Claude Code and Codex first. The runner inside the orb is a small, open protocol so more agents can follow.",
+    body: "Claude Code today. The app talks to runners over a small, open protocol, so more agents can follow.",
   },
   {
     title: "Open source",
@@ -47,9 +47,9 @@ const features = [
 
 const threads = [
   { name: "Fix flaky checkout test", agent: "Claude Code", state: "working" },
-  { name: "Add CSV export to reports", agent: "Codex", state: "review" },
+  { name: "Add CSV export to reports", agent: "Claude Code", state: "review" },
   { name: "Upgrade to Rails 8.2", agent: "Claude Code", state: "working" },
-  { name: "Tidy up README", agent: "Codex", state: "done" },
+  { name: "Tidy up README", agent: "Claude Code", state: "done" },
 ];
 ---
 
@@ -63,7 +63,7 @@ const threads = [
       <nav aria-label="Main">
         <a href="#how">How it works</a>
         <a href="#features">Features</a>
-        <a href="#self-host">Self-host</a>
+        <a href="#runners">Runners</a>
         <a href={repoUrl} class="nav-cta">GitHub</a>
       </nav>
     </div>
@@ -74,10 +74,10 @@ const threads = [
       <div class="container hero-grid">
         <div>
           <p class="eyebrow">Open source · Early development</p>
-          <h1>Your coding agents, running on your own infrastructure.</h1>
+          <h1>Run coding agents in parallel, on machines you own.</h1>
           <p class="lede">
-            Brenz is a self-hostable orchestrator for coding agents like Claude Code and Codex. Every thread gets its
-            own sandbox VM on your servers, and you bring the AI subscription you already pay for.
+            Brenz is an open-source, local-first orchestrator for coding agents like Claude Code. Every thread gets its
+            own git worktree on your Mac or on any machine you own, and you bring the AI subscription you already pay for.
           </p>
           <div class="actions">
             <a class="button primary" href={repoUrl}>Follow on GitHub</a>
@@ -105,14 +105,14 @@ const threads = [
             </aside>
             <div class="mock-main">
               <p class="mock-title">Fix flaky checkout test</p>
-              <p class="mock-meta">Claude Code · orb running</p>
+              <p class="mock-meta">Claude Code · home-server</p>
               <pre class="mock-log"><span class="muted">$</span> bin/rails test test/system/checkout_test.rb
 <span class="muted">Found a race on the payment iframe.</span>
 <span class="muted">Waiting for the frame before submitting…</span>
 <span class="ok">✓</span> 12 runs, 0 failures</pre>
             </div>
           </div>
-          <figcaption class="sr-only">Example threads, each running in its own orb.</figcaption>
+          <figcaption class="sr-only">Example threads, each working in its own git worktree.</figcaption>
         </figure>
       </div>
     </section>
@@ -152,27 +152,26 @@ const threads = [
       </div>
     </section>
 
-    <section id="self-host" class="section">
+    <section id="runners" class="section">
       <div class="container split">
         <div>
-          <p class="eyebrow">Self-host</p>
-          <h2>One server to start. Your cloud when you grow.</h2>
+          <p class="eyebrow">Runners</p>
+          <h2>Start on your Mac. Add a box when you need more.</h2>
           <p>
-            The Brenz server is a plain Rails app with a single database and no external queue or cache to run. Ship it
-            with Docker or Kamal to any box you like, then point it at the machines that should host your orbs.
+            The desktop app comes with a runner built in. To keep threads going while your laptop sleeps, run Brenz on a
+            home server or VM and connect to it over Tailscale or any URL. Each runner is protected by its own token.
           </p>
-          <p class="note">
-            Brenz is in early development and not ready to install yet. The commands here show where it is heading.
-          </p>
+          <p class="note">Brenz is in early development and not ready for everyday use yet.</p>
         </div>
-        <pre class="terminal" aria-label="Planned install steps"><span class="muted"># on your server</span>
-docker run -d -p 80:80 \
-  -v brenz:/rails/storage \
-  ghcr.io/jangocg/brenz
+        <pre class="terminal" aria-label="Starting a remote runner"><span class="muted"># on your server</span>
+brenz serve --host 0.0.0.0
+<span class="muted"># prints a token</span>
 
-<span class="muted"># in an orb, sign in once</span>
-claude setup-token
-codex login</pre>
+<span class="muted"># sign in to Claude Code once</span>
+claude
+
+<span class="muted"># in the app: Connect runner</span>
+<span class="muted"># home-server:4773 + token</span></pre>
       </div>
     </section>
 

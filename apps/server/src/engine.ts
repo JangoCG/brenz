@@ -1,0 +1,330 @@
+import {
+  type AgentKind,
+  Command,
+  type CommandResult,
+  type ParsedCommand,
+  PROTOCOL_VERSION,
+  type Project,
+  type Thread,
+  type ThreadEvent,
+  type ThreadEventInput,
+  type WorkspaceEvent,
+  type WorkspaceSnapshot,
+} from "@brenz/protocol";
+import type { Agent, AgentTurn } from "./agents/agent";
+import { newId, now } from "./ids";
+import { foldWorkspace, type Store } from "./store";
+
+export interface EngineOptions {
+  store: Store;
+  agents: Partial<Record<AgentKind, Agent>>;
+  version?: string;
+  /** Creates per-thread git worktrees (Node only). Without it every thread works in the project folder. */
+  workspaces?: WorkspaceProvider;
+  /** Provided by the desktop shell (native dialog). */
+  pickFolder?: () => Promise<string | null>;
+}
+
+type Listener<T> = (value: T) => void;
+
+export interface WorkspaceProvider {
+  /** Returns null if the folder is not a git repository (thread then works in the folder itself). */
+  createWorktree(project: Project, threadId: string): Promise<{ path: string; branch: string } | null>;
+}
+
+/**
+ * The orchestrator. Comparable to an application service in Spring or a set of
+ * Rails models + jobs: it validates commands, appends events, keeps the
+ * read-side (projects/threads) up to date and drives agent turns.
+ *
+ * Every state change goes through `appendWorkspace` / `appendThread`, so the
+ * event log is always the source of truth.
+ */
+export class Engine {
+  private workspaceSeq = 0;
+  private workspaceLog: WorkspaceEvent[] = [];
+  private projects = new Map<string, Project>();
+  private threads = new Map<string, Thread>();
+  private threadLogs = new Map<string, ThreadEvent[]>();
+  private agentSessions: Record<string, string> = {};
+  private running = new Map<string, AgentTurn>();
+  private workspaceListeners = new Set<Listener<WorkspaceEvent>>();
+  private threadListeners = new Map<string, Set<Listener<ThreadEvent>>>();
+
+  private constructor(private readonly options: EngineOptions) {}
+
+  static async create(options: EngineOptions): Promise<Engine> {
+    const engine = new Engine(options);
+    await engine.load();
+    return engine;
+  }
+
+  private async load() {
+    const data = await this.options.store.load();
+    this.workspaceLog = data.workspaceEvents;
+    this.workspaceSeq = data.workspaceEvents.at(-1)?.seq ?? 0;
+    this.agentSessions = data.agentSessions;
+    const { projects, threads } = foldWorkspace(data.workspaceEvents);
+    this.projects = projects;
+    this.threads = threads;
+    for (const thread of threads.values()) {
+      this.threadLogs.set(thread.id, await this.options.store.loadThreadEvents(thread.id));
+      // A turn that was running when the process died is over now.
+      if (thread.status === "running") {
+        const turn = [...(this.threadLogs.get(thread.id) ?? [])].reverse().find((e) => e.type === "turn.started");
+        if (turn?.type === "turn.started")
+          this.appendThread(thread.id, { type: "turn.completed", turnId: turn.turnId, outcome: "interrupted", error: "Brenz was restarted." });
+        this.updateThread(thread.id, { status: "idle" });
+      }
+    }
+  }
+
+  // --- queries ----------------------------------------------------------------
+
+  get serverInfo(): WorkspaceSnapshot["server"] {
+    return {
+      version: this.options.version ?? "0.0.1",
+      protocol: PROTOCOL_VERSION,
+      agents: Object.keys(this.options.agents) as AgentKind[],
+      canPickFolder: Boolean(this.options.pickFolder),
+    };
+  }
+
+  snapshot(): WorkspaceSnapshot {
+    return {
+      seq: this.workspaceSeq,
+      projects: [...this.projects.values()],
+      threads: [...this.threads.values()],
+      server: this.serverInfo,
+    };
+  }
+
+  workspaceEventsAfter(seq: number): WorkspaceEvent[] {
+    return this.workspaceLog.filter((e) => e.seq > seq);
+  }
+
+  threadEventsAfter(threadId: string, seq: number): ThreadEvent[] {
+    const log = this.threadLogs.get(threadId);
+    if (!log) throw new Error(`Unknown thread ${threadId}`);
+    return log.filter((e) => e.seq > seq);
+  }
+
+  pickFolder(): Promise<string | null> {
+    return this.options.pickFolder ? this.options.pickFolder() : Promise.resolve(null);
+  }
+
+  // --- subscriptions ------------------------------------------------------------
+
+  onWorkspaceEvent(listener: Listener<WorkspaceEvent>): () => void {
+    this.workspaceListeners.add(listener);
+    return () => this.workspaceListeners.delete(listener);
+  }
+
+  onThreadEvent(threadId: string, listener: Listener<ThreadEvent>): () => void {
+    const set = this.threadListeners.get(threadId) ?? new Set();
+    set.add(listener);
+    this.threadListeners.set(threadId, set);
+    return () => set.delete(listener);
+  }
+
+  // --- commands -----------------------------------------------------------------
+
+  async dispatch(raw: unknown): Promise<CommandResult> {
+    const parsed = Command.safeParse(raw);
+    if (!parsed.success) return { ok: false, error: parsed.error.issues.map((i) => i.message).join(", ") };
+    try {
+      return await this.handle(parsed.data);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private async handle(command: ParsedCommand): Promise<CommandResult> {
+    switch (command.type) {
+      case "project.create": {
+        if (!this.options.agents[command.agent]) throw new Error(`Agent "${command.agent}" is not available here.`);
+        if (command.agent !== "demo" && !command.path) throw new Error("Pick a folder for this project.");
+        const project: Project = { id: newId("prj"), name: command.name, path: command.path, agent: command.agent, createdAt: now() };
+        this.appendWorkspace({ type: "project.upserted", project });
+        return { ok: true, id: project.id };
+      }
+      case "project.delete": {
+        const project = this.requireProject(command.projectId);
+        for (const t of this.threads.values()) if (t.projectId === project.id) this.running.get(t.id)?.interrupt();
+        this.appendWorkspace({ type: "project.deleted", projectId: project.id });
+        return { ok: true };
+      }
+      case "thread.create": {
+        const project = this.requireProject(command.projectId);
+        const at = now();
+        const id = newId("thr");
+        let workspace: Thread["workspace"] = { mode: "local", path: project.path, branch: null };
+        if (command.workspace === "worktree" && project.path && this.options.workspaces) {
+          const worktree = await this.options.workspaces.createWorktree(project, id);
+          if (worktree) workspace = { mode: "worktree", ...worktree };
+        }
+        const thread: Thread = {
+          id,
+          projectId: command.projectId,
+          title: command.title ?? "New thread",
+          workspace,
+          status: "idle",
+          createdAt: at,
+          updatedAt: at,
+          lastSeq: 0,
+        };
+        this.threadLogs.set(thread.id, []);
+        this.appendWorkspace({ type: "thread.upserted", thread });
+        return { ok: true, id: thread.id };
+      }
+      case "thread.delete": {
+        this.requireThread(command.threadId);
+        this.running.get(command.threadId)?.interrupt();
+        this.appendWorkspace({ type: "thread.deleted", threadId: command.threadId });
+        return { ok: true };
+      }
+      case "thread.rename": {
+        this.requireThread(command.threadId);
+        this.appendThread(command.threadId, { type: "thread.renamed", title: command.title });
+        this.updateThread(command.threadId, { title: command.title });
+        return { ok: true };
+      }
+      case "thread.interrupt": {
+        this.running.get(command.threadId)?.interrupt();
+        return { ok: true };
+      }
+      case "thread.sendMessage":
+        return this.sendMessage(command);
+    }
+  }
+
+  private sendMessage(command: Extract<ParsedCommand, { type: "thread.sendMessage" }>): CommandResult {
+    const thread = this.requireThread(command.threadId);
+    if (this.running.has(thread.id)) throw new Error("The agent is still working. Stop it first or wait.");
+    const project = this.requireProject(thread.projectId);
+    const agent = this.options.agents[project.agent];
+    if (!agent) throw new Error(`Agent "${project.agent}" is not available here.`);
+
+    const messageId = newId("msg");
+    this.appendThread(thread.id, { type: "user.message", messageId, text: command.text });
+    const isFirst = !this.threadLogs.get(thread.id)?.some((e) => e.type === "turn.started");
+    if (isFirst && thread.title === "New thread") {
+      const title = deriveTitle(command.text);
+      this.appendThread(thread.id, { type: "thread.renamed", title });
+      this.updateThread(thread.id, { title });
+    }
+
+    const turnId = newId("turn");
+    const startedAt = Date.now();
+    this.appendThread(thread.id, { type: "turn.started", turnId });
+    this.updateThread(thread.id, { status: "running" });
+
+    const turn = agent.startTurn({
+      project,
+      thread: this.requireThread(thread.id),
+      turnId,
+      prompt: command.text,
+      accessMode: command.accessMode,
+      resume: this.agentSessions[thread.id] ?? null,
+    });
+    this.running.set(thread.id, turn);
+
+    void (async () => {
+      try {
+        for await (const event of turn.events) {
+          if (!this.threads.has(thread.id)) continue; // deleted meanwhile
+          if (event.type === "agent.session") {
+            this.agentSessions[thread.id] = event.sessionId;
+            this.options.store.saveAgentSession(thread.id, event.sessionId);
+          } else this.appendThread(thread.id, event);
+        }
+        const result = await turn.result;
+        if (!this.threads.has(thread.id)) return;
+        this.appendThread(thread.id, {
+          type: "turn.completed",
+          turnId,
+          outcome: result.outcome,
+          error: result.error,
+          costUsd: result.costUsd,
+          durationMs: Date.now() - startedAt,
+        });
+        this.updateThread(thread.id, { status: result.outcome === "failed" ? "error" : "idle" });
+      } catch (error) {
+        if (!this.threads.has(thread.id)) return;
+        this.appendThread(thread.id, {
+          type: "turn.completed",
+          turnId,
+          outcome: "failed",
+          error: error instanceof Error ? error.message : String(error),
+          durationMs: Date.now() - startedAt,
+        });
+        this.updateThread(thread.id, { status: "error" });
+      } finally {
+        this.running.delete(thread.id);
+      }
+    })();
+
+    return { ok: true, id: messageId };
+  }
+
+  /** Stop all running agents (app quit). */
+  shutdown() {
+    for (const turn of this.running.values()) turn.interrupt();
+  }
+
+  // --- event appends --------------------------------------------------------------
+
+  private appendWorkspace(input: WorkspaceEvent extends infer E ? (E extends WorkspaceEvent ? Omit<E, "seq"> : never) : never) {
+    const event = { ...input, seq: ++this.workspaceSeq } as WorkspaceEvent;
+    this.workspaceLog.push(event);
+    this.options.store.appendWorkspaceEvent(event);
+    switch (event.type) {
+      case "project.upserted":
+        this.projects.set(event.project.id, event.project);
+        break;
+      case "project.deleted":
+        this.projects.delete(event.projectId);
+        for (const [id, t] of this.threads) if (t.projectId === event.projectId) this.threads.delete(id);
+        break;
+      case "thread.upserted":
+        this.threads.set(event.thread.id, event.thread);
+        break;
+      case "thread.deleted":
+        this.threads.delete(event.threadId);
+        break;
+    }
+    for (const l of this.workspaceListeners) l(event);
+  }
+
+  private appendThread(threadId: string, input: ThreadEventInput) {
+    const log = this.threadLogs.get(threadId);
+    if (!log) throw new Error(`Unknown thread ${threadId}`);
+    const event = { ...input, threadId, seq: (log.at(-1)?.seq ?? 0) + 1, at: now() } as ThreadEvent;
+    log.push(event);
+    this.options.store.appendThreadEvent(event);
+    for (const l of this.threadListeners.get(threadId) ?? []) l(event);
+  }
+
+  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status">>) {
+    const thread = this.requireThread(threadId);
+    const lastSeq = this.threadLogs.get(threadId)?.at(-1)?.seq ?? 0;
+    this.appendWorkspace({ type: "thread.upserted", thread: { ...thread, ...patch, lastSeq, updatedAt: now() } });
+  }
+
+  private requireProject(id: string): Project {
+    const p = this.projects.get(id);
+    if (!p) throw new Error(`Unknown project ${id}`);
+    return p;
+  }
+
+  private requireThread(id: string): Thread {
+    const t = this.threads.get(id);
+    if (!t) throw new Error(`Unknown thread ${id}`);
+    return t;
+  }
+}
+
+function deriveTitle(text: string): string {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line || "New thread";
+}
