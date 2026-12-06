@@ -7,7 +7,7 @@ Open-source, self-hostable agent orchestrator with per-thread sandbox VMs ("orbs
 ```
 apps/
   api/        Rails server, based on 37signals Fizzy (git subtree, see below)
-  web/        (later)
+  web/        Landing page (Astro, static), brenz.app
   desktop/    (later, Electron)
   mobile/     (later, Expo)
   runner/     (later, Bun, runs inside the orb VM)
@@ -22,6 +22,7 @@ Root tooling: Bun workspaces + Turborepo. `apps/api` exposes `dev`, `lint`, `tes
 bun install
 cd apps/api && bin/setup     # Ruby version: see apps/api/.ruby-version
 bun run test                 # all workspaces via turbo
+bun run dev --filter=@brenz/web   # landing page on http://localhost:4321
 ```
 
 ## apps/api and upstream Fizzy
