@@ -1,17 +1,29 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DemoAgent, Engine } from "@brenz/server";
-import { ClaudeCodeAgent, CodexAgent, FileStore, GitWorktrees, startWebSocketServer } from "@brenz/server/node";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
+import {
+  ClaudeCodeAgent,
+  CodexAgent,
+  FileStore,
+  GitWorktrees,
+  RemoteAccess,
+  type RemoteAccessSettings,
+  startWebSocketServer,
+} from "@brenz/server/node";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, shell } from "electron";
 import { fixPath } from "./shellPath";
 
 /**
  * Local-first: this Mac is a Brenz runner. The server (engine + agents) runs inside the Electron
  * main process and listens on 127.0.0.1 with a random token. The renderer is
  * just a client of that WebSocket, exactly like a remote client would be.
+ *
+ * "Connect phone" (off by default) adds a second listener on the Tailscale (or LAN)
+ * address with a persistent token, so the phone app can pair with this Mac.
  */
 let engine: Engine | null = null;
 let server: { port: number; close(): void } | null = null;
+let remoteAccess: RemoteAccess | null = null;
 const token = randomBytes(24).toString("hex");
 
 async function startServer() {
@@ -32,7 +44,23 @@ async function startServer() {
     },
   });
   server = await startWebSocketServer(engine, { port: 0, host: "127.0.0.1", token });
+
+  // Same data dir as the engine: runner.json (0600) holds the phone token and the setting.
+  remoteAccess = new RemoteAccess({ engine, dataDir: join(app.getPath("userData"), "server") });
+  void remoteAccess.refresh();
+  // Wi-Fi changes, Tailscale coming up later, waking from sleep: follow the address.
+  powerMonitor.on("resume", () => void remoteAccess?.refresh());
+  setInterval(() => void remoteAccess?.refresh(), 60_000).unref();
 }
+
+ipcMain.handle("brenz:remote-access:refresh", () => remoteAccess?.refresh());
+ipcMain.handle("brenz:remote-access:update", (_event, change: Partial<Pick<RemoteAccessSettings, "enabled" | "network">>) => {
+  const safe: Partial<Pick<RemoteAccessSettings, "enabled" | "network">> = {};
+  if (typeof change?.enabled === "boolean") safe.enabled = change.enabled;
+  if (change?.network === "tailscale" || change?.network === "lan") safe.network = change.network;
+  return remoteAccess?.update(safe);
+});
+ipcMain.handle("brenz:remote-access:reset-pairing", () => remoteAccess?.resetPairing());
 
 // brenz://pair?… links (printed by `brenz serve`) open the "Connect runner" dialog, filled in.
 let mainWindow: BrowserWindow | null = null;
@@ -122,4 +150,5 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   engine?.shutdown();
   server?.close();
+  remoteAccess?.stop();
 });

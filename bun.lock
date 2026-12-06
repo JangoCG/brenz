@@ -19,6 +19,7 @@
         "@brenz/server": "workspace:*",
         "class-variance-authority": "^0.7.1",
         "lucide-react": "^0.564.0",
+        "qrcode": "^1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",
@@ -30,6 +31,7 @@
       "devDependencies": {
         "@tailwindcss/vite": "^4.3.5",
         "@types/node": "^24.0.0",
+        "@types/qrcode": "^1.5.6",
         "@types/react": "~19.3.0",
         "@types/react-dom": "~19.3.0",
         "@vitejs/plugin-react": "^6.1.2",

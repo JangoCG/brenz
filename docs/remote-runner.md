@@ -80,6 +80,23 @@ The address in the link is, in order: `--public-url` / `BRENZ_PUBLIC_URL`, the
 machine's Tailscale name, its LAN IP. `brenz pair --rotate` makes a new token (restart
 the runner; paired devices must pair again).
 
+### Phone ↔ This Mac (no extra runner needed)
+
+The desktop app's own runner (*This Mac*) only listens on `127.0.0.1` by default.
+To use it from the phone: sidebar → *Connect phone* → *Allow phone and other devices*,
+then scan the QR code with the Brenz app.
+
+- **Tailscale** (recommended): the app binds only to this Mac's tailnet IP and
+  advertises its MagicDNS name, so the phone reaches it from anywhere on your tailnet.
+  The Mac app of Tailscale is found even when `tailscale` isn't on PATH.
+- **Home network**: binds only to the Wi-Fi/Ethernet IP. Anyone on that network can
+  try to connect, so the token is the only lock; the dialog warns about it.
+
+It never binds `0.0.0.0`. Port 4773 (next free one if taken, remembered). The token and
+the setting live in `runner.json` (0600) in the app's data folder, so the phone stays
+paired across restarts. *Reset pairing* makes a new token and drops every paired
+device. The phone only reaches the Mac while it is awake.
+
 ## 4. Put repositories on the runner
 
 Projects are folders on the runner. Clone them there, e.g.

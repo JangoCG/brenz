@@ -13,5 +13,10 @@ const bridge: DesktopBridge = {
     ipcRenderer.on("brenz:open-url", handler);
     return () => ipcRenderer.off("brenz:open-url", handler);
   },
+  remoteAccess: {
+    refresh: () => ipcRenderer.invoke("brenz:remote-access:refresh"),
+    update: (change) => ipcRenderer.invoke("brenz:remote-access:update", change),
+    resetPairing: () => ipcRenderer.invoke("brenz:remote-access:reset-pairing"),
+  },
 };
 contextBridge.exposeInMainWorld("brenzDesktop", bridge);

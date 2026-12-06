@@ -28,7 +28,7 @@ export function connect(engine: Engine, push: (frame: ServerFrame) => void, opti
     const frame = parsed.data;
     try {
       if (frame.kind === "hello") {
-        if (options.token && frame.token !== options.token) return fail(frame.id, "Invalid token");
+        if (options.token && !sameToken(options.token, frame.token)) return fail(frame.id, "Invalid token");
         if (frame.protocol !== PROTOCOL_VERSION)
           return fail(frame.id, `Protocol mismatch: client ${frame.protocol}, server ${PROTOCOL_VERSION}`);
         authed = true;
@@ -80,4 +80,12 @@ export function connect(engine: Engine, push: (frame: ServerFrame) => void, opti
       subscriptions.clear();
     },
   };
+}
+
+/** Constant-time comparison (runs in the browser demo too, so no node:crypto). */
+function sameToken(expected: string, given: string | undefined): boolean {
+  if (typeof given !== "string" || given.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+  return diff === 0;
 }
