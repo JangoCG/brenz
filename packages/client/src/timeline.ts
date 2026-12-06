@@ -27,6 +27,7 @@ export type TimelineItem =
       status: "pending" | ApprovalDecision | "expired";
       at: string;
     }
+  | { kind: "git"; id: string; text: string; url: string | null; at: string }
   | {
       kind: "turn-end";
       id: string;
@@ -137,6 +138,26 @@ export function projectThread(events: readonly ThreadEvent[]): ThreadView {
         break;
       case "thread.renamed":
         title = e.title;
+        break;
+      case "git.committed":
+        items.push({
+          kind: "git",
+          id: `${e.seq}:git`,
+          text: `Committed ${e.files} file${e.files === 1 ? "" : "s"}: ${e.message}`,
+          url: null,
+          at: e.at,
+        });
+        break;
+      case "pullRequest.opened":
+        items.push({
+          kind: "git",
+          id: `${e.seq}:pr`,
+          text: /\/pull\/\d+/.test(e.url)
+            ? `Pull request opened: ${e.branch} → ${e.base}`
+            : `Pushed ${e.branch}, pull request ready to create`,
+          url: e.url,
+          at: e.at,
+        });
         break;
       case "approval.requested":
         approvalIndex.set(e.requestId, items.length);

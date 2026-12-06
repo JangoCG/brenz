@@ -58,6 +58,10 @@ export const ThreadWorkspace = z.object({
   /** Working directory of the agent. Null for demo projects without a folder. */
   path: z.string().nullable(),
   branch: z.string().nullable(),
+  /** Branch the worktree was created from (diff and pull request base). Missing on older threads. */
+  baseRef: z.string().nullable().optional(),
+  /** Commit the worktree was created from. */
+  baseCommit: z.string().nullable().optional(),
 });
 export type ThreadWorkspace = z.infer<typeof ThreadWorkspace>;
 
@@ -75,6 +79,8 @@ export const Thread = z.object({
   lastSeq: z.number().int().nonnegative(),
   /** Approval requests the agent is waiting on (sidebar shows "Needs approval"). Missing = 0. */
   pendingApprovals: z.number().int().nonnegative().optional(),
+  /** Pull request opened from this thread's branch. */
+  pullRequestUrl: z.string().nullable().optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 
@@ -181,6 +187,23 @@ export const ApprovalResolvedEvent = z.object({
   decision: z.union([ApprovalDecision, z.literal("expired")]),
 });
 
+/** The thread's changes were committed on its branch (from the diff panel). */
+export const GitCommittedEvent = z.object({
+  ...eventBase,
+  type: z.literal("git.committed"),
+  commit: z.string(),
+  message: z.string(),
+  files: z.number().int().nonnegative(),
+});
+
+export const PullRequestOpenedEvent = z.object({
+  ...eventBase,
+  type: z.literal("pullRequest.opened"),
+  url: z.string(),
+  branch: z.string(),
+  base: z.string(),
+});
+
 export const ThreadRenamedEvent = z.object({
   ...eventBase,
   type: z.literal("thread.renamed"),
@@ -198,6 +221,8 @@ export const ThreadEvent = z.discriminatedUnion("type", [
   ThreadRenamedEvent,
   ApprovalRequestedEvent,
   ApprovalResolvedEvent,
+  GitCommittedEvent,
+  PullRequestOpenedEvent,
 ]);
 export type ThreadEvent = z.infer<typeof ThreadEvent>;
 export type ThreadEventType = ThreadEvent["type"];
@@ -277,6 +302,18 @@ export const Command = z.discriminatedUnion("type", [
     requestId: z.string(),
     decision: ApprovalDecision,
   }),
+  /** Commit everything in the thread's workspace (git add -A). Message defaults to the thread title. */
+  z.object({ type: z.literal("thread.commit"), threadId: z.string(), message: z.string().optional() }),
+  /**
+   * Commit leftovers, push the branch and open a pull request (GitHub CLI if available, otherwise
+   * the result's `url` is the "compare" page to open in the browser).
+   */
+  z.object({
+    type: z.literal("thread.openPullRequest"),
+    threadId: z.string(),
+    title: z.string().optional(),
+    body: z.string().optional(),
+  }),
 ]);
 /** What clients send (defaults may be omitted). */
 export type Command = z.input<typeof Command>;
@@ -285,7 +322,7 @@ export type ParsedCommand = z.output<typeof Command>;
 export type CommandType = Command["type"];
 
 export const CommandResult = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), id: z.string().optional() }),
+  z.object({ ok: z.literal(true), id: z.string().optional(), url: z.string().optional() }),
   z.object({ ok: z.literal(false), error: z.string() }),
 ]);
 export type CommandResult = z.infer<typeof CommandResult>;
@@ -315,6 +352,8 @@ export const ClientFrame = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("unsubscribe"), id: z.string(), subscriptionId: z.string() }),
   z.object({ kind: z.literal("pickFolder"), id: z.string() }),
+  /** What the thread changed: its workspace vs. the base it was branched from. */
+  z.object({ kind: z.literal("threadDiff"), id: z.string(), threadId: z.string() }),
 ]);
 export type ClientFrame = z.input<typeof ClientFrame>;
 export type ClientFrameKind = ClientFrame["kind"];
@@ -331,6 +370,24 @@ export type ServerFrame =
   | { kind: "workspaceEvent"; subscriptionId: string; event: WorkspaceEvent }
   | { kind: "threadEvent"; subscriptionId: string; event: ThreadEvent };
 
+export const ThreadDiff = z.object({
+  /** Unified diff (git diff format) of committed + uncommitted + untracked changes vs. `baseCommit`. */
+  patch: z.string(),
+  /** Branch or ref compared against, e.g. "main". Null for a thread working directly in the project folder. */
+  baseRef: z.string().nullable(),
+  baseCommit: z.string(),
+  branch: z.string().nullable(),
+  /** Commits on the branch that aren't in the base. */
+  commitsAhead: z.number().int().nonnegative(),
+  /** Changed files not committed yet. */
+  uncommittedFiles: z.number().int().nonnegative(),
+  /** True when the patch was cut because it got too large. */
+  truncated: z.boolean(),
+  /** A pull request can be opened (has a branch other than the base and an "origin" remote). */
+  canOpenPullRequest: z.boolean(),
+});
+export type ThreadDiff = z.infer<typeof ThreadDiff>;
+
 /** Result types per request kind, so clients get typed responses. */
 export interface ResponseMap {
   hello: { server: WorkspaceSnapshot["server"] };
@@ -341,4 +398,5 @@ export interface ResponseMap {
   subscribeThread: { subscriptionId: string };
   unsubscribe: null;
   pickFolder: { path: string | null };
+  threadDiff: ThreadDiff;
 }
