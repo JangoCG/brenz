@@ -10,14 +10,17 @@ name: Mobile EAS
 #
 # Fingerprints are computed here on Linux for both the check and the update, so they agree.
 # Off until the EXPO_TOKEN secret and the EAS_PROJECT_ID variable exist (docs/releases.md).
+#
+# PAUSED for now: mobile builds and OTA updates are made locally (docs/releases.md). Only a manual
+# run starts this workflow. To turn it on, uncomment the push trigger below.
 on:
-  push:
-    branches: [main]
-    paths:
-      - apps/mobile/**
-      - packages/**
-      - bun.lock
-      - .github/workflows/mobile-eas.yml
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - apps/mobile/**
+  #     - packages/**
+  #     - bun.lock
+  #     - .github/workflows/mobile-eas.yml
   workflow_dispatch:
     inputs:
       mode:

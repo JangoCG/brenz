@@ -1,5 +1,10 @@
 # Releases and updates
 
+> **For now, releases are made locally** (see "Releasing from a Mac" below). The automatic
+> triggers of `release.yml` (nightly schedule, `v*` tags) and `mobile-eas.yml` (push to `main`)
+> are commented out; both workflows still run when started by hand. Uncomment the triggers to
+> switch to CI releases as described in the rest of this page.
+
 Brenz releases the way [T3 Code](https://github.com/pingdotgg/t3code) does: one workflow
 (`.github/workflows/release.yml`), a nightly channel that ships automatically, and stable
 releases that promote a nightly that people already ran. Every part updates itself:
@@ -155,3 +160,29 @@ Actions, and on expo.dev.
 3. When a nightly is good: run the workflow with channel `stable` (optionally `version: 0.1.0`).
    Until a first stable release exists, `https://github.com/jangocg/brenz/releases/latest` and the
    install script's default download have nothing to serve; use `BRENZ_CHANNEL=nightly`.
+
+## Releasing from a Mac
+
+Uses the Developer ID certificate in the keychain and the `polaris-notary` notarytool profile
+(see [macos-release.md](macos-release.md)), so no secrets on GitHub are needed.
+
+```sh
+node .github/scripts/set-release-version.cjs 0.1.0      # don't commit pre-release versions
+cd apps/desktop && bun run release:mac && cd ../..        # dmg + zip + latest-mac.yml in apps/desktop/release
+
+gh release create v0.1.0 apps/desktop/release/*.{dmg,zip,blockmap,yml} --title "Brenz 0.1.0" --generate-notes
+
+node scripts/release/update-feed.mjs --assets apps/desktop/release --out feed --tag v0.1.0 --channel stable --repo jangocg/brenz
+gh release view update-feed >/dev/null 2>&1 || gh release create update-feed --prerelease --latest=false --title "Update feed" --notes "Do not delete. See docs/releases.md."
+gh release upload update-feed feed/* --clobber
+```
+
+For a nightly use a version like `0.1.1-nightly.20261206.1`, `gh release create … --prerelease
+--latest=false` and `--channel nightly`. Runner binaries: `bun build apps/server/src/bin.ts
+--compile --target=bun-linux-x64 --outfile dist/brenz-linux-x64` (and the other targets), then
+`sha256sum brenz-* > SHA256SUMS` in `dist/`, add both to the release and pass `--assets` a folder
+that holds the desktop files and `SHA256SUMS`.
+
+Mobile without the EAS queue: `cd apps/mobile && eas build --local --platform ios --profile
+production`, then `eas submit -p ios --path <file>.ipa`; OTA updates with `eas update --channel
+production`.

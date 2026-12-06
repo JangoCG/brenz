@@ -12,15 +12,18 @@ name: Release
 # Each release: runner binaries (install script, `brenz update`, npm launcher), the macOS app
 # (dmg + zip for electron-updater), the runner Docker image, then the update feed, then npm.
 # The feed moves last, so no install is offered a version whose files are not up yet.
+#
+# PAUSED for now: releases are made locally (docs/releases.md, "Releasing from a Mac"). Only a
+# manual run starts this workflow. To turn CI releases on, uncomment the triggers below.
 on:
-  push:
-    tags:
-      - "v*.*.*"
-      - "!v*-nightly.*"
-      - "!v*-preview.*"
-  schedule:
-    # Avoid minute zero, when GitHub scheduled jobs are busiest.
-    - cron: "8,38 * * * *"
+  # push:
+  #   tags:
+  #     - "v*.*.*"
+  #     - "!v*-nightly.*"
+  #     - "!v*-preview.*"
+  # schedule:
+  #   # Avoid minute zero, when GitHub scheduled jobs are busiest.
+  #   - cron: "8,38 * * * *"
   workflow_dispatch:
     inputs:
       channel:
