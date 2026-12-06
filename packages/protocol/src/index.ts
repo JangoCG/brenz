@@ -342,3 +342,4 @@ export interface ResponseMap {
   unsubscribe: null;
   pickFolder: { path: string | null };
 }
+export * from "./pairing";

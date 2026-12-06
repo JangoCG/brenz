@@ -1,0 +1,13 @@
+**/node_modules
+**/.turbo
+**/dist
+**/out
+**/release
+.git
+apps/desktop/*
+apps/web/*
+apps/mobile/*
+!apps/desktop/package.json
+!apps/web/package.json
+!apps/mobile/package.json
+

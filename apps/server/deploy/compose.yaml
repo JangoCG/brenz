@@ -1,0 +1,29 @@
+# Brenz runner with Docker Compose.
+#
+#   docker compose -f apps/server/deploy/compose.yaml up -d
+#   docker compose -f apps/server/deploy/compose.yaml logs brenz        # pairing link + QR
+#   docker compose -f apps/server/deploy/compose.yaml exec brenz brenz login claude
+#
+# Set BRENZ_PUBLIC_URL to the address your devices use for this machine (its
+# Tailscale name, e.g. homebox.tail1234.ts.net), so the pairing link points there.
+# Or let the runner join your tailnet itself (no Tailscale needed on the host):
+#
+#   TS_AUTHKEY=tskey-auth-… docker compose -f apps/server/deploy/compose.yaml -f apps/server/deploy/compose.tailscale.yaml up -d
+services:
+  brenz:
+    image: ghcr.io/jangocg/brenz-runner:latest
+    build:
+      context: ../../..
+      dockerfile: apps/server/Dockerfile
+    hostname: ${BRENZ_NAME:-brenz-runner}
+    restart: unless-stopped
+    ports:
+      - "${BRENZ_BIND:-0.0.0.0}:4773:4773"
+    environment:
+      BRENZ_NAME: ${BRENZ_NAME:-brenz-runner}
+      BRENZ_PUBLIC_URL: ${BRENZ_PUBLIC_URL:-}
+    volumes:
+      - brenz:/home/brenz
+
+volumes:
+  brenz:

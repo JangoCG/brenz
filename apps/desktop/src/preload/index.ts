@@ -5,5 +5,13 @@ import type { DesktopBridge } from "./bridge";
 // answers this synchronously, so the renderer can connect right away.
 const info = ipcRenderer.sendSync("brenz:server-info") as Omit<DesktopBridge, "platform">;
 
-const bridge: DesktopBridge = { platform: process.platform, ...info };
+const bridge: DesktopBridge = {
+  platform: process.platform,
+  ...info,
+  onOpenUrl(listener) {
+    const handler = (_event: Electron.IpcRendererEvent, url: string) => listener(url);
+    ipcRenderer.on("brenz:open-url", handler);
+    return () => ipcRenderer.off("brenz:open-url", handler);
+  },
+};
 contextBridge.exposeInMainWorld("brenzDesktop", bridge);

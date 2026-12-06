@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { connect } from "./connection";
 import type { Engine } from "./engine";
@@ -9,9 +10,21 @@ export interface WebSocketServerOptions {
   token?: string;
 }
 
-/** Serves the Brenz protocol as JSON frames over a plain WebSocket at ws://host:port/ws. */
+/**
+ * Serves the Brenz protocol as JSON frames over a plain WebSocket at ws://host:port/ws.
+ * GET /healthz answers 200 (for Docker health checks and "is it up?" probes); it reveals nothing else.
+ */
 export function startWebSocketServer(engine: Engine, options: WebSocketServerOptions): Promise<{ port: number; close(): void }> {
-  const wss = new WebSocketServer({ port: options.port, host: options.host ?? "127.0.0.1", path: "/ws" });
+  const http = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/healthz") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, app: "brenz-runner" }));
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("Brenz runner: connect with the Brenz app at /ws\n");
+  });
+  const wss = new WebSocketServer({ server: http, path: "/ws" });
   wss.on("connection", (socket) => {
     const conn = connect(engine, (frame) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(frame)), {
       token: options.token,
@@ -26,10 +39,18 @@ export function startWebSocketServer(engine: Engine, options: WebSocketServerOpt
     socket.on("close", () => conn.close());
   });
   return new Promise((resolve, reject) => {
-    wss.once("error", reject);
-    wss.once("listening", () => {
-      const address = (wss as unknown as { address(): { port: number } }).address();
-      resolve({ port: address.port, close: () => wss.close() });
+    http.once("error", reject);
+    http.listen(options.port, options.host ?? "127.0.0.1", () => {
+      const address = http.address();
+      const port = typeof address === "object" && address ? address.port : options.port;
+      resolve({
+        port,
+        close: () => {
+          for (const client of wss.clients) client.terminate();
+          wss.close();
+          http.close();
+        },
+      });
     });
   });
 }
