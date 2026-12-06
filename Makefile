@@ -6,7 +6,7 @@ PLATFORM ?= ios
 MESSAGE ?= $(shell git log -1 --pretty=%s)
 
 .PHONY: help release-preview release-nightly release-stable runner-preview \
-	mobile-build mobile-submit mobile-update image
+	mobile-testflight mobile-build mobile-submit mobile-update image
 
 help:
 	@echo "Desktop + runner (on a Mac, signed with your keychain + polaris-notary profile):"
@@ -16,7 +16,8 @@ help:
 	@echo "  make runner-preview               only the runner binaries (works on Linux too)"
 	@echo "  make image [VERSION=…]            build + push the runner Docker image to ghcr.io"
 	@echo ""
-	@echo "Mobile (EAS, built on this Mac, no Expo build queue):"
+	@echo "Mobile:"
+	@echo "  make mobile-testflight BUILD_NUMBER=…   xcodebuild on this Mac + TestFlight upload, no EAS (needs ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH)"
 	@echo "  make mobile-build [PLATFORM=ios|android]   eas build --local, production profile"
 	@echo "  make mobile-submit [PLATFORM=ios]          upload the newest local build (TestFlight / Play)"
 	@echo "  make mobile-update [MESSAGE=…]             publish an over-the-air update to production"
@@ -40,6 +41,9 @@ image:
 		-t ghcr.io/jangocg/brenz-runner:$(VERSION) \
 		$(if $(findstring nightly,$(VERSION)),-t ghcr.io/jangocg/brenz-runner:nightly,-t ghcr.io/jangocg/brenz-runner:latest) \
 		--push .
+
+mobile-testflight:
+	cd apps/mobile && bun run release:ios
 
 mobile-build:
 	cd apps/mobile && APP_VARIANT=production bunx eas-cli build --local --profile production --platform $(PLATFORM) \

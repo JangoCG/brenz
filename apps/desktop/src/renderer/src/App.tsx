@@ -3,6 +3,7 @@ import { decodePairing } from "@brenz/protocol";
 import { desktop, isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { AddRunnerDialog } from "./components/AddRunnerDialog";
+import { ConnectPhoneDialog } from "./components/ConnectPhoneDialog";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { BrenzMark } from "./components/BrenzLogo";
 import { ChatView } from "./components/ChatView";
@@ -30,6 +31,7 @@ export function App() {
   const [selection, setSelection] = useState<Selection | null>(loadSelection);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [addRunnerOpen, setAddRunnerOpen] = useState(false);
+  const [connectPhoneOpen, setConnectPhoneOpen] = useState(false);
   const [pairingLink, setPairingLink] = useState<string | null>(null);
   const selectedRunner = runners.find((o) => o.id === selection?.runnerId) ?? null;
 
@@ -72,6 +74,7 @@ export function App() {
         onNewThread={(runnerId, projectId) => void newThread(runnerId, projectId)}
         onAddProject={() => setAddProjectOpen(true)}
         onAddRunner={() => setAddRunnerOpen(true)}
+        onConnectPhone={desktop?.remoteAccess ? () => setConnectPhoneOpen(true) : undefined}
       />
       {selectedRunner && selection ? (
         <SelectedThread runner={selectedRunner} threadId={selection.threadId} onAddProject={() => setAddProjectOpen(true)} />
@@ -88,6 +91,7 @@ export function App() {
         onOpenChange={setAddProjectOpen}
         onCreated={(runnerId, projectId) => void newThread(runnerId, projectId)}
       />
+      <ConnectPhoneDialog open={connectPhoneOpen} onOpenChange={setConnectPhoneOpen} />
       <AddRunnerDialog
         open={addRunnerOpen}
         pairingLink={pairingLink}

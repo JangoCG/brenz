@@ -10,6 +10,7 @@ import {
   MoreHorizontalIcon,
   ServerIcon,
   ShieldIcon,
+  SmartphoneIcon,
   SquarePenIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -33,9 +34,11 @@ interface SidebarProps {
   onNewThread: (runnerId: string, projectId: string) => void;
   onAddProject: () => void;
   onAddRunner: () => void;
+  /** Desktop only: open "Connect your phone". */
+  onConnectPhone?: () => void;
 }
 
-export function Sidebar({ selection, onSelect, onNewThread, onAddProject, onAddRunner }: SidebarProps) {
+export function Sidebar({ selection, onSelect, onNewThread, onAddProject, onAddRunner, onConnectPhone }: SidebarProps) {
   const runners = useRunners();
   const now = useNow();
   const selectedRunner = runners.find((o) => o.id === selection?.runnerId) ?? runners[0];
@@ -71,6 +74,7 @@ export function Sidebar({ selection, onSelect, onNewThread, onAddProject, onAddR
       <div className="shrink-0 border-t border-sidebar-border p-(--sidebar-content-inset)">
         <SidebarFooterButton icon={FolderPlusIcon} label="Add project" onClick={onAddProject} />
         <SidebarFooterButton icon={ServerIcon} label={`Connect ${TERMS.runner}`} onClick={onAddRunner} />
+        {onConnectPhone ? <SidebarFooterButton icon={SmartphoneIcon} label="Connect phone" onClick={onConnectPhone} /> : null}
         <UpdateButton />
       </div>
     </aside>
