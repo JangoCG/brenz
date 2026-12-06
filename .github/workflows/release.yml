@@ -1,51 +1,301 @@
-name: Release runner
+name: Release
 
-# Push a tag like v0.1.0: builds the `brenz` binaries for the install script
-# (https://brenz.app/install.sh downloads them from the release) and the
-# ghcr.io/jangocg/brenz-runner Docker image.
+# One workflow for every release, the way T3 Code releases (see docs/releases.md):
+#
+#   nightly  automatic: every 30 minutes this checks main, and releases it when there are new
+#            commits and the last nightly is at least 6 hours old. Version X.Y.(Z+1)-nightly.<date>.<run>.
+#   stable   manual dispatch with channel "stable": promotes the commit of the latest published
+#            nightly (not main's head), so stable only ships what nightly users already ran.
+#            Pushing a tag vX.Y.Z also releases that commit as stable.
+#   preview  manual dispatch from any branch: builds everything, publishes nothing.
+#
+# Each release: runner binaries (install script, `brenz update`, npm launcher), the macOS app
+# (dmg + zip for electron-updater), the runner Docker image, then the update feed, then npm.
+# The feed moves last, so no install is offered a version whose files are not up yet.
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*.*.*"
+      - "!v*-nightly.*"
+      - "!v*-preview.*"
+  schedule:
+    # Avoid minute zero, when GitHub scheduled jobs are busiest.
+    - cron: "8,38 * * * *"
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: false
+        default: preview
+        type: choice
+        options:
+          - preview
+          - stable
+          - nightly
+      version:
+        description: "Stable version override (for example 0.2.0). Defaults to the version the latest nightly previewed."
+        required: false
+        type: string
+
+# Nightlies (scheduled and manual) run one at a time and never cancel each other; stable releases
+# get their own group so a nightly never blocks them.
+concurrency:
+  group: release-${{ (github.event_name == 'schedule' || inputs.channel == 'nightly' || inputs.channel == 'preview') && 'nightly' || 'stable' }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
-  binaries:
+  # Picks the commit every later job builds (from T3 Code). Nightlies and tag pushes build the
+  # triggering commit; a manual stable release builds the commit of the latest published nightly.
+  # Scheduled runs also decide here whether a nightly is due. The PAUSE_NIGHTLY repository
+  # variable ("true") skips scheduled runs.
+  resolve_commit:
+    name: Resolve release commit
+    if: ${{ !github.event.repository.fork && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      nightly_version: ${{ steps.resolve.outputs.nightly_version }}
+      has_changes: ${{ steps.resolve.outputs.has_changes }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - id: resolve
+        uses: actions/github-script@v7
+        env:
+          DISPATCH_CHANNEL: ${{ inputs.channel }}
+        with:
+          retries: 3
+          script: |
+            const {
+              assertCommitOnDefaultBranch,
+              assertReleaseSource,
+              shouldReleaseNightly,
+              resolveLatestNightlyCommit,
+            } = require('./.github/scripts/check-nightly-release.cjs');
+
+            const dispatchChannel = process.env.DISPATCH_CHANNEL || 'preview';
+            const releaseChannel = context.eventName === 'schedule'
+              ? 'nightly'
+              : context.eventName === 'workflow_dispatch'
+                ? dispatchChannel
+                : 'stable';
+
+            await assertReleaseSource({ github, context, releaseChannel });
+
+            if (context.eventName === 'schedule') {
+              core.setOutput('has_changes', await shouldReleaseNightly({ github, context, core }));
+              core.setOutput('ref', context.sha);
+            } else if (context.eventName === 'workflow_dispatch' && dispatchChannel === 'stable') {
+              const { tag, sha, version } = await resolveLatestNightlyCommit({ github, context, core });
+              await assertCommitOnDefaultBranch({ github, context, sha });
+              core.notice(`Stable release builds ${sha}, the commit shipped by ${tag}.`);
+              core.setOutput('ref', sha);
+              core.setOutput('nightly_version', version);
+            } else {
+              core.setOutput('ref', context.sha);
+            }
+
+  preflight:
+    name: Preflight
+    needs: [resolve_commit]
+    if: ${{ needs.resolve_commit.result == 'success' && (github.event_name != 'schedule' || needs.resolve_commit.outputs.has_changes == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      name: ${{ steps.meta.outputs.name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      ref: ${{ needs.resolve_commit.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_commit.outputs.ref }}
+
+      - id: meta
+        env:
+          DISPATCH_CHANNEL: ${{ inputs.channel }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+          NIGHTLY_VERSION: ${{ needs.resolve_commit.outputs.nightly_version }}
+          RUN_STARTED_AT: ${{ github.run_started_at }}
+          REF: ${{ needs.resolve_commit.outputs.ref }}
+        run: |
+          date="$(date -u -d "$RUN_STARTED_AT" +%Y%m%d)"
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            channel=nightly
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            channel="${DISPATCH_CHANNEL:-preview}"
+          else
+            channel=stable
+          fi
+
+          if [[ "$channel" == "stable" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then version="$GITHUB_REF_NAME"; else version="${DISPATCH_VERSION:-$NIGHTLY_VERSION}"; fi
+            node scripts/release/resolve-version.mjs --channel stable --version "$version"
+          else
+            node scripts/release/resolve-version.mjs --channel "$channel" --date "$date" --run "$GITHUB_RUN_NUMBER" --sha "$REF"
+          fi
+
+          if [[ "$channel" == "stable" ]] && gh release view "v${version#v}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release v${version#v} already exists."
+            exit 1
+          fi
+        shell: bash
+
+  check:
+    name: Lint and test
+    needs: [preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run lint
+      - run: bun run test
+
+  runner:
+    name: Runner binaries
+    needs: [preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Set release version
+        run: node .github/scripts/set-release-version.cjs "${{ needs.preflight.outputs.version }}"
       - name: Compile
         run: |
           mkdir -p dist
           for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
             bun build apps/server/src/bin.ts --compile --target=bun-$target --outfile dist/brenz-$target
           done
-          cp apps/web/public/install.sh dist/install.sh
-          (cd dist && sha256sum brenz-* install.sh > SHA256SUMS)
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          ./dist/brenz-linux-x64 version | grep -Fx "${{ needs.preflight.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: brenz-binaries
+          name: runner-binaries
           path: dist/
+          if-no-files-found: error
 
-  image:
-    runs-on: ubuntu-latest
+  desktop_mac_arm64:
+    name: Desktop macOS arm64
+    needs: [preflight]
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Set release version
+        run: node .github/scripts/set-release-version.cjs "${{ needs.preflight.outputs.version }}"
+
+      # Signing and notarization need the five Apple secrets (docs/macos-release.md). Without
+      # them the app is built unsigned: it runs after a right-click > Open, but macOS will not
+      # let electron-updater replace an unsigned app, so installs from such a build never update.
+      - name: Prepare signing
+        id: signing
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [[ -n "$APPLE_CERTIFICATE_P12" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::APPLE_CERTIFICATE_P12 is not set: building an unsigned app that cannot auto-update."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "$APPLE_CERTIFICATE_P12" && -n "$APPLE_API_KEY_P8" && -n "$APPLE_API_KEY_ID" && -n "$APPLE_API_ISSUER" ]]; then
+            key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+            printf '%s' "$APPLE_API_KEY_P8" > "$key"
+            echo "APPLE_API_KEY=$key" >> "$GITHUB_ENV"
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::App Store Connect API key secrets are not all set: skipping notarization."
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+
+      - name: Build
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: bun run dist:mac
+
+      # electron-builder notarizes and staples the .app (so the update zip is notarized); this
+      # notarizes the dmg itself. The dmg's hash in the updater manifest goes stale by stapling,
+      # which is fine: electron-updater installs from the zip on macOS.
+      - name: Notarize dmg
+        if: steps.signing.outputs.notarized == 'true'
+        working-directory: apps/desktop
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          for dmg in release/*.dmg; do
+            xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+            xcrun stapler staple "$dmg"
+            spctl -a -t open --context context:primary-signature -vv "$dmg"
+          done
+
+      - name: Remove API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-mac-arm64
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/*.yml
+            !apps/desktop/release/builder-debug.yml
+          if-no-files-found: error
+
+  image:
+    name: Runner Docker image
+    needs: [preflight, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+      - name: Set release version
+        run: node .github/scripts/set-release-version.cjs "${{ needs.preflight.outputs.version }}"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
+        if: needs.preflight.outputs.channel != 'preview'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -55,14 +305,126 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/brenz-runner
           tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
-            type=sha
+            type=raw,value=${{ needs.preflight.outputs.version }}
+            type=raw,value=nightly,enable=${{ needs.preflight.outputs.channel == 'nightly' }}
+            type=raw,value=latest,enable=${{ needs.preflight.outputs.channel == 'stable' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: apps/server/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ needs.preflight.outputs.channel != 'preview' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    name: Publish GitHub release and update feed
+    needs: [preflight, check, runner, desktop_mac_arm64, image]
+    if: ${{ needs.preflight.outputs.channel != 'preview' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+      CHANNEL: ${{ needs.preflight.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cp apps/web/public/install.sh dist/install.sh
+          (cd dist && sha256sum brenz-* *.dmg *.zip install.sh > SHA256SUMS)
+          ls -la dist
+      - name: Publish release
+        env:
+          NAME: ${{ needs.preflight.outputs.name }}
+          REF: ${{ needs.preflight.outputs.ref }}
+        run: |
+          flags=(--latest)
+          [[ "$CHANNEL" == "nightly" ]] && flags=(--prerelease --latest=false)
+          gh release create "$TAG" dist/* --target "$REF" --title "$NAME" --generate-notes "${flags[@]}"
+
+      # The pointers installs read (scripts/release/update-feed.mjs). Written after the release so
+      # every file they name already exists. The feed release stays public, prerelease and never
+      # "latest": GitHub's latest release is what releases/latest/download (install.sh) serves.
+      - name: Update the update feed
+        run: |
+          node scripts/release/update-feed.mjs --assets dist --out feed --tag "$TAG" --channel "$CHANNEL" --repo "$GH_REPO"
+          gh release view update-feed >/dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              --notes "Brenz installs read this release to find the newest version of each channel. Do not delete it. See docs/releases.md."
+          gh release upload update-feed feed/* --clobber
+          gh release edit update-feed --draft=false --prerelease --latest=false
+
+  # The `brenz` npm package is a launcher that downloads this version's runner binary from the
+  # GitHub release, so it publishes after the release. Off until the NPM_PUBLISH repository
+  # variable is "true" (set up npm trusted publishing first, see docs/releases.md).
+  publish_npm:
+    name: Publish CLI to npm
+    needs: [preflight, release]
+    if: ${{ needs.preflight.outputs.channel != 'preview' && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          node .github/scripts/set-release-version.cjs "${{ needs.preflight.outputs.version }}"
+          cd packages/cli
+          npm publish --provenance --access public --tag "${{ needs.preflight.outputs.channel == 'nightly' && 'nightly' || 'latest' }}"
+
+  # After a stable release, main carries its version, so the next nightly previews the next patch.
+  # Pushes with the workflow token: if main is protected, allow GitHub Actions to push, or give the
+  # job a GitHub App token as T3 Code does.
+  finalize:
+    name: Commit version bump
+    needs: [preflight, release]
+    if: ${{ needs.preflight.outputs.channel == 'stable' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Commit and push
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          node .github/scripts/set-release-version.cjs "$VERSION"
+          if git diff --quiet; then
+            echo "No version changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): prepare $TAG"
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            echo "Push rejected (attempt $attempt). Rebasing onto latest main."
+            git pull --rebase origin main
+          done
+          echo "Could not push the version bump after 5 attempts." >&2
+          exit 1

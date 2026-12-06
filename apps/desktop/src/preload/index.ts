@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge } from "./bridge";
+import type { DesktopBridge, DesktopUpdateState } from "./bridge";
 
 // The main process starts the embedded server before creating the window and
 // answers this synchronously, so the renderer can connect right away.
@@ -12,6 +12,17 @@ const bridge: DesktopBridge = {
     const handler = (_event: Electron.IpcRendererEvent, url: string) => listener(url);
     ipcRenderer.on("brenz:open-url", handler);
     return () => ipcRenderer.off("brenz:open-url", handler);
+  },
+  updates: {
+    get: () => ipcRenderer.invoke("brenz:update-get"),
+    check: () => ipcRenderer.invoke("brenz:update-check"),
+    install: () => ipcRenderer.invoke("brenz:update-install"),
+    setChannel: (channel) => ipcRenderer.invoke("brenz:update-set-channel", channel),
+    onState(listener) {
+      const handler = (_event: Electron.IpcRendererEvent, state: DesktopUpdateState) => listener(state);
+      ipcRenderer.on("brenz:update-state", handler);
+      return () => ipcRenderer.off("brenz:update-state", handler);
+    },
   },
 };
 contextBridge.exposeInMainWorld("brenzDesktop", bridge);

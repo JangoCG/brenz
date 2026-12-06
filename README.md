@@ -54,6 +54,8 @@ bun run lint         # typecheck
 cd apps/desktop && bun run dist:mac   # .dmg (on a Mac)
 ```
 
+Releases: a nightly ships automatically from `main` (at most every 6 hours), stable releases promote a nightly; the desktop app, runners and the mobile app update themselves. See [docs/releases.md](docs/releases.md).
+
 Data lives in `~/.brenz` (headless) or the app's user data folder (desktop); worktrees in `~/.brenz/worktrees`.
 
 ## History: Fizzy

@@ -25,6 +25,7 @@ import { ScrollArea } from "./ui/scroll-area";
 import { Spinner } from "./ui/spinner";
 import { TERMS } from "~/lib/terms";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { UpdateButton } from "./UpdateButton";
 
 interface SidebarProps {
   selection: Selection | null;
@@ -70,6 +71,7 @@ export function Sidebar({ selection, onSelect, onNewThread, onAddProject, onAddR
       <div className="shrink-0 border-t border-sidebar-border p-(--sidebar-content-inset)">
         <SidebarFooterButton icon={FolderPlusIcon} label="Add project" onClick={onAddProject} />
         <SidebarFooterButton icon={ServerIcon} label={`Connect ${TERMS.runner}`} onClick={onAddRunner} />
+        <UpdateButton />
       </div>
     </aside>
   );

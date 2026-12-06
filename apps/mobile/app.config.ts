@@ -4,11 +4,27 @@ import type { ExpoConfig } from "expo/config";
 const variant = process.env.APP_VARIANT ?? "development";
 const dev = variant === "development";
 
+// Over-the-air updates via EAS Update, as in T3 Code: a store build takes JS updates published for
+// its runtime version. With the "fingerprint" policy, the runtime version is a hash of the native
+// project, so an OTA only reaches builds whose native code matches; a native change needs a new
+// store build (the mobile-eas workflow builds one). Dev builds skip fingerprinting.
+// EAS_PROJECT_ID comes from `eas init` (expo.dev project settings), see docs/releases.md.
+const easProjectId = process.env.EAS_PROJECT_ID?.trim();
+const runtimeVersionPolicy = (process.env.MOBILE_VERSION_POLICY ?? (dev ? "appVersion" : "fingerprint")) as "appVersion" | "fingerprint";
+
 const config: ExpoConfig = {
   name: dev ? "Brenz Dev" : "Brenz",
   slug: "brenz",
   scheme: dev ? ["brenz", "brenz-dev"] : "brenz",
-  version: "0.0.1",
+  version: process.env.BRENZ_MOBILE_VERSION ?? "0.0.1",
+  runtimeVersion: { policy: runtimeVersionPolicy },
+  updates: {
+    enabled: Boolean(easProjectId) && process.env.BRENZ_MOBILE_UPDATES_ENABLED !== "0",
+    ...(easProjectId ? { url: `https://u.expo.dev/${easProjectId}` } : {}),
+    checkAutomatically: "ON_LOAD",
+    fallbackToCacheTimeout: 0,
+  },
+  ...(easProjectId ? { extra: { eas: { projectId: easProjectId } } } : {}),
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",

@@ -6,11 +6,14 @@
 # What it does:
 #   1. installs the `brenz` binary to /usr/local/bin (or ~/.local/bin without sudo)
 #   2. installs the Claude Code CLI if it is missing (official installer), and Codex if npm is there
-#   3. on Linux with systemd: installs and starts a `brenz` service running as you
+#   3. on Linux with systemd: installs and starts a `brenz` service running as you, under the update
+#      launcher (`brenz launch`): new releases install themselves and roll back if they fail to start
 #   4. prints the pairing link + QR code for the desktop and phone apps
 #
 # Settings (env vars):
 #   BRENZ_VERSION=v0.1.0      a release tag instead of the latest
+#   BRENZ_CHANNEL=nightly     install the newest nightly instead of the newest stable release
+#   BRENZ_AUTO_UPDATE=off     don't install updates automatically (default: the channel installed)
 #   BRENZ_BINARY=/path/brenz  install this file instead of downloading
 #   BRENZ_HOST=0.0.0.0        address to listen on (default: Tailscale IP if Tailscale is up, else 0.0.0.0)
 #   BRENZ_PORT=4773
@@ -72,8 +75,15 @@ trap 'rm -rf "$tmp"' EXIT
 if [ -n "${BRENZ_BINARY:-}" ]; then
   cp "$BRENZ_BINARY" "$tmp/brenz"
 else
-  if [ -n "${BRENZ_VERSION:-}" ]; then base="https://github.com/$REPO/releases/download/$BRENZ_VERSION"; else base="https://github.com/$REPO/releases/latest/download"; fi
-  url="$base/brenz-$os-$arch"
+  if [ -n "${BRENZ_VERSION:-}" ]; then
+    url="https://github.com/$REPO/releases/download/$BRENZ_VERSION/brenz-$os-$arch"
+  elif [ "${BRENZ_CHANNEL:-stable}" = nightly ]; then
+    # The update feed names the newest nightly (see docs/releases.md).
+    url="$(curl -fsSL "https://github.com/$REPO/releases/download/update-feed/runner-nightly.json" | grep -o "\"url\": *\"[^\"]*brenz-$os-$arch\"" | sed 's/.*"\(http[^"]*\)"/\1/')"
+    [ -n "$url" ] || die "No nightly runner for $os-$arch in the update feed."
+  else
+    url="https://github.com/$REPO/releases/latest/download/brenz-$os-$arch"
+  fi
   say "Downloading $url"
   curl -fsSL "$url" -o "$tmp/brenz" || die "Download failed. Is there a release for $os-$arch?"
 fi
@@ -132,7 +142,9 @@ User=$RUN_USER
 WorkingDirectory=$RUN_HOME
 Environment=HOME=$RUN_HOME
 Environment=PATH=$RUN_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=$BIN_DIR/brenz serve --host $HOST --port $PORT
+Environment=BRENZ_AUTO_UPDATE=${BRENZ_AUTO_UPDATE:-${BRENZ_CHANNEL:-stable}}
+# The launcher keeps versions in ~/.brenz/runtime and swaps them on update (brenz update).
+ExecStart=$BIN_DIR/brenz launch --host $HOST --port $PORT
 Restart=always
 RestartSec=5
 
@@ -161,6 +173,7 @@ Next: sign in the agents with your own subscriptions
   ${LOGIN_PREFIX}brenz login codex      # ChatGPT (optional)
 
 Show the pairing link again: ${LOGIN_PREFIX}brenz pair
+Update now (otherwise updates install themselves): ${LOGIN_PREFIX}brenz update
 DONE
   [ "$HOST" != 0.0.0.0 ] || warn "Listening on all interfaces. On a public server, use Tailscale (https://tailscale.com/download) or a firewall: traffic is not encrypted without it."
 else

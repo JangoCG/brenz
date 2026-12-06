@@ -18,8 +18,9 @@ curl -fsSL https://brenz.app/install.sh | sh
 It installs the `brenz` binary, git and the Claude Code CLI (Codex too if npm is
 there), creates a `brenz` systemd service running as you, and prints a pairing link
 and QR code. If Tailscale is up, the runner listens only on your tailnet.
-Options: `BRENZ_VERSION`, `BRENZ_HOST`, `BRENZ_PORT`, `BRENZ_NO_SERVICE=1`,
-`BRENZ_NO_AGENTS=1` (see the top of the script).
+The service runs `brenz launch`, which keeps the runner up to date (see Updates below).
+Options: `BRENZ_VERSION`, `BRENZ_CHANNEL=nightly`, `BRENZ_AUTO_UPDATE=off`, `BRENZ_HOST`,
+`BRENZ_PORT`, `BRENZ_NO_SERVICE=1`, `BRENZ_NO_AGENTS=1` (see the top of the script).
 
 **Docker** (git, Claude Code and Codex included; one volume keeps repos, worktrees,
 the event log, the token and the CLI logins):
@@ -95,8 +96,32 @@ Tailscale (or a private network). Don't expose port 4773 to the internet. If you
 must, put it behind a TLS reverse proxy and use the `wss://` address as the public URL.
 `GET /healthz` answers without a token and reveals nothing else.
 
+## Updates
+
+The systemd service runs `brenz launch`, a small supervisor that never updates itself. It runs
+`~/.brenz/runtime/<version>/brenz serve` and swaps that binary on update:
+
+```sh
+brenz update --check          # is there a newer version?
+brenz update                  # install it now (stable, or nightly if you run a nightly)
+brenz update --channel nightly
+```
+
+With `BRENZ_AUTO_UPDATE=stable` (the install script's default) or `nightly`, the launcher checks
+every 6 hours and installs new versions itself. Every update:
+
+1. downloads the binary and checks its sha256 against the release,
+2. snapshots the event store (`~/.brenz/server`) to `~/.brenz/snapshots/<update id>`,
+3. starts the new version as a trial: it loads the store and answers `/healthz`, but turns
+   clients away,
+4. commits it once healthy (clients reconnect), or within 60s stops it, restores the snapshot
+   and starts the old version again.
+
+`GET /healthz` shows the running version and how the last update ended (`update.status`:
+`committed`, `rolled_back` or `refused`). Docker runners update by pulling a new image
+(`:latest` for stable, `:nightly`); `brenz update` says so inside a container.
+
 ## Releases
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: it publishes `brenz-linux-x64`,
-`brenz-linux-arm64`, `brenz-darwin-x64`, `brenz-darwin-arm64` to GitHub Releases (the
-install script downloads from there) and `ghcr.io/jangocg/brenz-runner` for amd64 and arm64.
+See [releases.md](releases.md): nightly and stable channels, the runner binaries the install
+script downloads, the `ghcr.io/jangocg/brenz-runner` image, and the update feed.
