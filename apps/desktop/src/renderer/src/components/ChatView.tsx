@@ -1,6 +1,6 @@
 // Layout follows T3 Code's ChatView / ChatHeader / ChatComposer (MIT, Copyright (c) 2026 T3 Tools Inc.).
 import { type BrenzClient, projectThread } from "@brenz/client";
-import type { AccessMode, Project, Thread } from "@brenz/protocol";
+import type { AccessMode, AgentKind, Project, Thread } from "@brenz/protocol";
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -17,7 +17,8 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import type { Runner } from "../connection";
-import { useOpenThread, useThreadEvents } from "../state";
+import { AGENT_HINT, AGENT_LABEL, agentsFor } from "~/lib/agents";
+import { useClientState, useOpenThread, useThreadEvents } from "../state";
 import { BrenzMark } from "./BrenzLogo";
 import { type ApprovalItem, ApprovalPanel } from "./ApprovalPanel";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
@@ -66,6 +67,7 @@ export function ChatView({ runner, thread, project }: { runner: Runner; thread: 
         project={project}
         running={thread.status === "running" || view.activeTurn !== null}
         approvals={view.pendingApprovals}
+        started={events.some((e) => e.type === "turn.started")}
       />
     </main>
   );
@@ -111,15 +113,14 @@ function EmptyThread({ project }: { project: Project }) {
       <BrenzMark className="size-10 opacity-90" />
       <h2 className="text-xl font-semibold tracking-tight text-foreground">What should we build in {project.name}?</h2>
       <p className="max-w-md text-sm text-muted-foreground">
-        {project.agent === "claude"
-          ? "Claude Code runs in this project's folder with your own Claude login. Ask for a change, a fix or an explanation."
+        {project.path
+          ? "Claude Code or Codex runs in this thread's own worktree with your own login. Pick the agent below, then ask for a change, a fix or an explanation."
           : "This is a demo project. The demo agent streams a scripted run so you can see how threads work."}
       </p>
     </div>
   );
 }
 
-const AGENT_LABEL: Record<Project["agent"], string> = { claude: "Claude Code", demo: "Demo agent" };
 
 const ACCESS_MODES: { mode: AccessMode; label: string; description: string; icon: typeof LockIcon }[] = [
   { mode: "supervised", label: "Supervised", description: "Ask before every command and file edit.", icon: LockIcon },
@@ -139,13 +140,22 @@ function Composer({
   project,
   running,
   approvals,
+  started,
 }: {
   client: BrenzClient;
   thread: Thread;
   project: Project;
   running: boolean;
   approvals: ApprovalItem[];
+  /** The thread had a turn, so its agent is fixed. */
+  started: boolean;
 }) {
+  const server = useClientState(client, (s) => s.server);
+  const choices = agentsFor(project.path, server?.agents ?? [project.agent]);
+  const threadAgent = thread.agent ?? project.agent;
+  const [picked, setPicked] = useState<AgentKind | null>(null);
+  const agent = started || !picked ? threadAgent : picked;
+  useEffect(() => setPicked(null), [thread.id]);
   const [text, setText] = useState("");
   const [accessMode, setAccessModeState] = useState<AccessMode>(initialAccessMode);
   const setAccessMode = (mode: AccessMode) => {
@@ -176,7 +186,13 @@ function Composer({
     if (!canSend) return;
     setSending(true);
     setError(null);
-    const result = await client.dispatch({ type: "thread.sendMessage", threadId: thread.id, text: text.trim(), accessMode });
+    const result = await client.dispatch({
+      type: "thread.sendMessage",
+      threadId: thread.id,
+      text: text.trim(),
+      accessMode,
+      ...(agent !== threadAgent ? { agent } : {}),
+    });
     setSending(false);
     if (result.ok) setText("");
     else setError(result.error);
@@ -200,7 +216,7 @@ function Composer({
         <ComposerSurface.Host>
           <div className={composerMainSurfaceClassName()}>
             {approvals.length > 0 ? (
-              <ApprovalPanel client={client} threadId={thread.id} approvals={approvals} agentLabel={AGENT_LABEL[project.agent]} />
+              <ApprovalPanel client={client} threadId={thread.id} approvals={approvals} agentLabel={AGENT_LABEL[threadAgent]} />
             ) : null}
             <textarea
               ref={textareaRef}
@@ -213,14 +229,34 @@ function Composer({
                   ? "Waiting for your approval…"
                   : running
                     ? "Agent is working…"
-                    : `Ask ${AGENT_LABEL[project.agent]} anything`
+                    : `Ask ${AGENT_LABEL[agent]} anything`
               }
               className="block max-h-70 min-h-14 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-placeholder"
             />
             <div className="flex items-center gap-1 px-2 pb-2">
-              <Badge variant="secondary" className="font-normal text-muted-foreground">
-                {AGENT_LABEL[project.agent]}
-              </Badge>
+              {started || choices.length < 2 ? (
+                <Badge variant="secondary" className="font-normal text-muted-foreground" data-agent={agent}>
+                  {AGENT_LABEL[agent]}
+                </Badge>
+              ) : (
+                <Menu>
+                  <MenuTrigger render={<Button variant="ghost-muted" size="xs" data-agent-picker={agent} />}>
+                    {AGENT_LABEL[agent]}
+                    <ChevronDownIcon className="size-3 opacity-60" />
+                  </MenuTrigger>
+                  <MenuPopup side="top" align="start" width="content">
+                    {choices.map((a) => (
+                      <MenuItem key={a} onClick={() => setPicked(a)}>
+                        <span className="flex flex-col">
+                          <span>{AGENT_LABEL[a]}</span>
+                          <span className="text-xs text-muted-foreground">{AGENT_HINT[a]}</span>
+                        </span>
+                        {a === agent ? <CheckIcon className="ms-auto" /> : null}
+                      </MenuItem>
+                    ))}
+                  </MenuPopup>
+                </Menu>
+              )}
               <Menu>
                 <MenuTrigger render={<Button variant="ghost-muted" size="xs" data-access-mode={accessMode} />}>
                   <current.icon className={cn(accessMode === "full" && "text-warning")} />

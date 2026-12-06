@@ -24,7 +24,7 @@ export const PROTOCOL_VERSION = 1;
 // Entities
 // ---------------------------------------------------------------------------
 
-export const AgentKind = z.enum(["claude", "demo"]);
+export const AgentKind = z.enum(["claude", "codex", "demo"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
 /**
@@ -65,6 +65,8 @@ export const Thread = z.object({
   id: z.string(),
   projectId: z.string(),
   title: z.string(),
+  /** Agent this thread talks to. Missing = the project's default agent. */
+  agent: AgentKind.optional(),
   workspace: ThreadWorkspace,
   status: ThreadStatus,
   createdAt: z.string(),
@@ -253,6 +255,8 @@ export const Command = z.discriminatedUnion("type", [
     title: z.string().optional(),
     /** worktree (default) = isolated git worktree + branch per thread, so threads don't step on each other. */
     workspace: WorkspaceMode.default("worktree"),
+    /** Defaults to the project's agent. */
+    agent: AgentKind.optional(),
   }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({ type: z.literal("thread.rename"), threadId: z.string(), title: z.string().min(1) }),
@@ -262,6 +266,8 @@ export const Command = z.discriminatedUnion("type", [
     text: z.string().min(1),
     /** See AccessMode. Applies to this turn. */
     accessMode: AccessMode.default("supervised"),
+    /** Switch the thread's agent. Only allowed before its first turn. */
+    agent: AgentKind.optional(),
   }),
   z.object({ type: z.literal("thread.interrupt"), threadId: z.string() }),
   /** Answer an approval.requested event. */

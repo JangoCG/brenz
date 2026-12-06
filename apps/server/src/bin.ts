@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { DemoAgent, Engine } from "./index";
-import { ClaudeCodeAgent, FileStore, GitWorktrees, startWebSocketServer } from "./node";
+import { ClaudeCodeAgent, CodexAgent, FileStore, GitWorktrees, startWebSocketServer } from "./node";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -35,7 +35,7 @@ const token = values.token ?? (exposed ? randomBytes(16).toString("hex") : undef
 const engine = await Engine.create({
   store: new FileStore(join(values.data!, "server")),
   workspaces: new GitWorktrees(join(values.data!, "worktrees")),
-  agents: { claude: new ClaudeCodeAgent(), demo: new DemoAgent() },
+  agents: { claude: new ClaudeCodeAgent(), codex: new CodexAgent(), demo: new DemoAgent() },
 });
 const server = await startWebSocketServer(engine, { port: Number(values.port), host: values.host, token });
 console.log(`Brenz runner listening on ws://${values.host}:${server.port}/ws`);
