@@ -1,0 +1,72 @@
+<% require_relative "../lib/fizzy" %>
+
+production: &production
+  # Application functionality: notifications and summaries
+  deliver_bundled_notifications:
+    command: "Notification::Bundle.deliver_all_later"
+    schedule: every 30 minutes
+
+  # Application cleanup
+  auto_postpone_all_due:
+    command: "Card.auto_postpone_all_due"
+    schedule: every hour at minute 50
+  delete_unused_tags:
+    class: DeleteUnusedTagsJob
+    schedule: every day at 04:02
+
+  # Operations cleanup and backups
+  clear_solid_queue_finished_jobs:
+    command: "SolidQueue::Job.clear_finished_in_batches(sleep_between_batches: 0.3)"
+    schedule: every hour at minute 12
+  cleanup_webhook_deliveries:
+    command: "Webhook::Delivery.cleanup"
+    schedule: every 15 minutes
+  cleanup_magic_links:
+    command: "MagicLink.cleanup"
+    schedule: every 4 hours
+  cleanup_transfers:
+    command: "Identity::Transfer.cleanup"
+    schedule: every 4 hours
+  cleanup_oauth_retired_refresh_tokens:
+    command: "Oauth::RetiredRefreshToken.cleanup"
+    schedule: every day at 04:22
+  forget_oauth_refresh_successors:
+    command: "Oauth::RetiredRefreshToken.forget_successors"
+    schedule: every 5 minutes
+  cleanup_lapsed_oauth_grants:
+    command: "Identity::AccessToken.cleanup"
+    schedule: every day at 04:32
+  cleanup_oauth_redeemed_authorization_codes:
+    command: "Oauth::RedeemedAuthorizationCode.cleanup"
+    schedule: every day at 04:42
+  cleanup_delegated_oauth_tokens:
+    command: "Identity::AccessToken.cleanup_delegated"
+    schedule: every hour at minute 37
+  cleanup_exports:
+    command: "Export.cleanup"
+    schedule: every hour at minute 20
+  cleanup_imports:
+    command: "Account::Import.cleanup"
+    schedule: every hour at minute 25
+  cleanup_oauth_clients:
+    command: "Oauth::Client.cleanup"
+    schedule: every hour at minute 14
+  incineration:
+    class: "Account::IncinerateDueJob"
+    schedule: every 8 hours at minute 16
+
+<% if Fizzy.saas? %>
+  # Metrics
+  yabeda_actioncable:
+    command: "Yabeda::ActionCable.measure"
+    schedule: every 60 seconds
+<% end %>
+
+beta: &beta
+  # Only Solid Queue maintenance
+  clear_solid_queue_finished_jobs:
+    command: "SolidQueue::Job.clear_finished_in_batches(sleep_between_batches: 0.3)"
+    schedule: every hour at minute 12
+
+staging: *beta
+development: *production
