@@ -163,26 +163,23 @@ Actions, and on expo.dev.
 
 ## Releasing from a Mac
 
-Uses the Developer ID certificate in the keychain and the `polaris-notary` notarytool profile
-(see [macos-release.md](macos-release.md)), so no secrets on GitHub are needed.
+The `Makefile` runs the same steps as the CI workflow, signed with the Developer ID certificate in
+the keychain and the `polaris-notary` notarytool profile (see [macos-release.md](macos-release.md)),
+so no secrets on GitHub are needed. Needs `gh` signed in (`gh auth login`); publishing needs a
+clean checkout of `main` at `origin/main`.
 
 ```sh
-node .github/scripts/set-release-version.cjs 0.1.0      # don't commit pre-release versions
-cd apps/desktop && bun run release:mac && cd ../..        # dmg + zip + latest-mac.yml in apps/desktop/release
+make                          # list the commands
+make release-preview          # build runner binaries + signed dmg/zip into dist/release/<tag>, publish nothing
+make release-nightly          # build + GitHub prerelease + update feed (nightly channel)
+make release-stable           # next patch, or VERSION=0.2.0; also pushes the version bump to main
+make image VERSION=0.1.0      # runner Docker image to ghcr.io (needs docker login ghcr.io)
 
-gh release create v0.1.0 apps/desktop/release/*.{dmg,zip,blockmap,yml} --title "Brenz 0.1.0" --generate-notes
-
-node scripts/release/update-feed.mjs --assets apps/desktop/release --out feed --tag v0.1.0 --channel stable --repo jangocg/brenz
-gh release view update-feed >/dev/null 2>&1 || gh release create update-feed --prerelease --latest=false --title "Update feed" --notes "Do not delete. See docs/releases.md."
-gh release upload update-feed feed/* --clobber
+make mobile-build PLATFORM=ios     # eas build --local: on this Mac, no Expo build queue
+make mobile-submit PLATFORM=ios    # upload it to TestFlight (android: Play internal track)
+make mobile-update                 # OTA update to the production channel
 ```
 
-For a nightly use a version like `0.1.1-nightly.20261206.1`, `gh release create … --prerelease
---latest=false` and `--channel nightly`. Runner binaries: `bun build apps/server/src/bin.ts
---compile --target=bun-linux-x64 --outfile dist/brenz-linux-x64` (and the other targets), then
-`sha256sum brenz-* > SHA256SUMS` in `dist/`, add both to the release and pass `--assets` a folder
-that holds the desktop files and `SHA256SUMS`.
-
-Mobile without the EAS queue: `cd apps/mobile && eas build --local --platform ios --profile
-production`, then `eas submit -p ios --path <file>.ipa`; OTA updates with `eas update --channel
-production`.
+`scripts/release/local.sh` does the work: version (same scheme as CI, the nightly run number is
+minutes since midnight UTC), runner binaries, `apps/desktop/scripts/release-mac.sh`, SHA256SUMS,
+`gh release create`, then the update feed.
