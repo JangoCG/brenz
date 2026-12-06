@@ -22,7 +22,7 @@ import { checkTools, formatChecks } from "./cli/doctor";
 import { loginClaude, loginCodex } from "./cli/login";
 import { pairingBlock } from "./cli/pairing";
 import { DemoAgent, Engine } from "./index";
-import { ClaudeCodeAgent, FileStore, GitWorktrees, startWebSocketServer } from "./node";
+import { ClaudeCodeAgent, CodexAgent, FileStore, GitWorktrees, startWebSocketServer } from "./node";
 
 const USAGE = `Usage:
   brenz serve [--host 0.0.0.0] [--port 4773] [--name homebox] [--public-url ws://host:4773/ws] [--token <secret>]
@@ -94,7 +94,7 @@ async function serve() {
   const engine = await Engine.create({
     store: new FileStore(join(dataDir, "server")),
     workspaces: new GitWorktrees(join(dataDir, "worktrees")),
-    agents: { claude: new ClaudeCodeAgent(), demo: new DemoAgent() },
+    agents: { claude: new ClaudeCodeAgent(), codex: new CodexAgent(), demo: new DemoAgent() },
   });
   const server = await startWebSocketServer(engine, { port: Number(values.port), host: values.host, token });
   const address = await advertisedAddress({ host: values.host!, port: server.port, publicUrl: values["public-url"] });

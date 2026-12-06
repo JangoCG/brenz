@@ -24,10 +24,16 @@ export const PROTOCOL_VERSION = 1;
 // Entities
 // ---------------------------------------------------------------------------
 
-export const AgentKind = z.enum(["claude", "demo"]);
+export const AgentKind = z.enum(["claude", "codex", "demo"]);
 export type AgentKind = z.infer<typeof AgentKind>;
 
-export const AccessMode = z.enum(["supervised", "full"]);
+/**
+ * How much the agent may do without asking (modeled on T3 Code's runtime modes):
+ *  - supervised: every command and file edit needs your approval in the app.
+ *  - autoEdit:   file edits are applied without asking, commands still need approval.
+ *  - full:       no permission checks at all.
+ */
+export const AccessMode = z.enum(["supervised", "autoEdit", "full"]);
 export type AccessMode = z.infer<typeof AccessMode>;
 
 export const Project = z.object({
@@ -59,12 +65,16 @@ export const Thread = z.object({
   id: z.string(),
   projectId: z.string(),
   title: z.string(),
+  /** Agent this thread talks to. Missing = the project's default agent. */
+  agent: AgentKind.optional(),
   workspace: ThreadWorkspace,
   status: ThreadStatus,
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Seq of the newest ThreadEvent in this thread. */
   lastSeq: z.number().int().nonnegative(),
+  /** Approval requests the agent is waiting on (sidebar shows "Needs approval"). Missing = 0. */
+  pendingApprovals: z.number().int().nonnegative().optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 
@@ -139,6 +149,38 @@ export const TurnCompletedEvent = z.object({
   costUsd: z.number().optional(),
 });
 
+export const ApprovalKind = z.enum(["command", "fileChange", "other"]);
+export type ApprovalKind = z.infer<typeof ApprovalKind>;
+
+/** Same vocabulary as Codex' app-server and T3 Code. cancel = decline and stop the turn. */
+export const ApprovalDecision = z.enum(["accept", "acceptForSession", "decline", "cancel"]);
+export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
+
+/** The agent wants to do something that needs the user's OK (supervised / autoEdit mode). */
+export const ApprovalRequestedEvent = z.object({
+  ...eventBase,
+  type: z.literal("approval.requested"),
+  turnId: z.string(),
+  requestId: z.string(),
+  /** The tool call this approval is for, if the agent reported one. */
+  toolCallId: z.string().nullable(),
+  kind: ApprovalKind,
+  /** One line, e.g. "Run bun test" or "Edit src/app.ts". */
+  title: z.string(),
+  /** Full command, diff or JSON input, shown in a code block. */
+  detail: z.string().nullable(),
+  /** Why the agent asks, if it said (e.g. "needs network access"). */
+  reason: z.string().nullable(),
+});
+
+/** expired = the turn ended (stopped, crashed, runner restarted) before anyone answered. */
+export const ApprovalResolvedEvent = z.object({
+  ...eventBase,
+  type: z.literal("approval.resolved"),
+  requestId: z.string(),
+  decision: z.union([ApprovalDecision, z.literal("expired")]),
+});
+
 export const ThreadRenamedEvent = z.object({
   ...eventBase,
   type: z.literal("thread.renamed"),
@@ -154,6 +196,8 @@ export const ThreadEvent = z.discriminatedUnion("type", [
   ToolResultEvent,
   TurnCompletedEvent,
   ThreadRenamedEvent,
+  ApprovalRequestedEvent,
+  ApprovalResolvedEvent,
 ]);
 export type ThreadEvent = z.infer<typeof ThreadEvent>;
 export type ThreadEventType = ThreadEvent["type"];
@@ -211,6 +255,8 @@ export const Command = z.discriminatedUnion("type", [
     title: z.string().optional(),
     /** worktree (default) = isolated git worktree + branch per thread, so threads don't step on each other. */
     workspace: WorkspaceMode.default("worktree"),
+    /** Defaults to the project's agent. */
+    agent: AgentKind.optional(),
   }),
   z.object({ type: z.literal("thread.delete"), threadId: z.string() }),
   z.object({ type: z.literal("thread.rename"), threadId: z.string(), title: z.string().min(1) }),
@@ -218,10 +264,19 @@ export const Command = z.discriminatedUnion("type", [
     type: z.literal("thread.sendMessage"),
     threadId: z.string(),
     text: z.string().min(1),
-    /** supervised = agent may edit files but not run arbitrary commands; full = no permission checks. */
+    /** See AccessMode. Applies to this turn. */
     accessMode: AccessMode.default("supervised"),
+    /** Switch the thread's agent. Only allowed before its first turn. */
+    agent: AgentKind.optional(),
   }),
   z.object({ type: z.literal("thread.interrupt"), threadId: z.string() }),
+  /** Answer an approval.requested event. */
+  z.object({
+    type: z.literal("thread.respondApproval"),
+    threadId: z.string(),
+    requestId: z.string(),
+    decision: ApprovalDecision,
+  }),
 ]);
 /** What clients send (defaults may be omitted). */
 export type Command = z.input<typeof Command>;

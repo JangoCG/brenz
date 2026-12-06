@@ -1,5 +1,6 @@
 import {
   type AgentKind,
+  type ApprovalDecision,
   Command,
   type CommandResult,
   type ParsedCommand,
@@ -11,7 +12,7 @@ import {
   type WorkspaceEvent,
   type WorkspaceSnapshot,
 } from "@brenz/protocol";
-import type { Agent, AgentTurn } from "./agents/agent";
+import type { Agent, AgentTurn, ApprovalRequest } from "./agents/agent";
 import { newId, now } from "./ids";
 import { foldWorkspace, type Store } from "./store";
 
@@ -48,6 +49,8 @@ export class Engine {
   private threadLogs = new Map<string, ThreadEvent[]>();
   private agentSessions: Record<string, string> = {};
   private running = new Map<string, AgentTurn>();
+  /** Open approval requests per thread: requestId -> resolver. */
+  private approvals = new Map<string, Map<string, (decision: ApprovalDecision) => void>>();
   private workspaceListeners = new Set<Listener<WorkspaceEvent>>();
   private threadListeners = new Map<string, Set<Listener<ThreadEvent>>>();
 
@@ -69,6 +72,13 @@ export class Engine {
     this.threads = threads;
     for (const thread of threads.values()) {
       this.threadLogs.set(thread.id, await this.options.store.loadThreadEvents(thread.id));
+      // Nobody can answer an approval from a previous process any more.
+      const log = this.threadLogs.get(thread.id) ?? [];
+      const answered = new Set(log.flatMap((e) => (e.type === "approval.resolved" ? [e.requestId] : [])));
+      for (const e of [...log])
+        if (e.type === "approval.requested" && !answered.has(e.requestId))
+          this.appendThread(thread.id, { type: "approval.resolved", requestId: e.requestId, decision: "expired" });
+      if (thread.pendingApprovals) this.updateThread(thread.id, { pendingApprovals: 0 });
       // A turn that was running when the process died is over now.
       if (thread.status === "running") {
         const turn = [...(this.threadLogs.get(thread.id) ?? [])].reverse().find((e) => e.type === "turn.started");
@@ -150,7 +160,11 @@ export class Engine {
       }
       case "project.delete": {
         const project = this.requireProject(command.projectId);
-        for (const t of this.threads.values()) if (t.projectId === project.id) this.running.get(t.id)?.interrupt();
+        for (const t of this.threads.values())
+          if (t.projectId === project.id) {
+            this.resolveApprovals(t.id, "cancel");
+            this.running.get(t.id)?.interrupt();
+          }
         this.appendWorkspace({ type: "project.deleted", projectId: project.id });
         return { ok: true };
       }
@@ -163,10 +177,13 @@ export class Engine {
           const worktree = await this.options.workspaces.createWorktree(project, id);
           if (worktree) workspace = { mode: "worktree", ...worktree };
         }
+        const agent = command.agent ?? project.agent;
+        this.requireAgent(project, agent);
         const thread: Thread = {
           id,
           projectId: command.projectId,
           title: command.title ?? "New thread",
+          agent,
           workspace,
           status: "idle",
           createdAt: at,
@@ -179,6 +196,7 @@ export class Engine {
       }
       case "thread.delete": {
         this.requireThread(command.threadId);
+        this.resolveApprovals(command.threadId, "cancel");
         this.running.get(command.threadId)?.interrupt();
         this.appendWorkspace({ type: "thread.deleted", threadId: command.threadId });
         return { ok: true };
@@ -190,7 +208,19 @@ export class Engine {
         return { ok: true };
       }
       case "thread.interrupt": {
+        this.resolveApprovals(command.threadId, "cancel");
         this.running.get(command.threadId)?.interrupt();
+        return { ok: true };
+      }
+      case "thread.respondApproval": {
+        this.requireThread(command.threadId);
+        const resolve = this.approvals.get(command.threadId)?.get(command.requestId);
+        if (!resolve) throw new Error("This approval request is no longer open.");
+        this.resolveApproval(command.threadId, command.requestId, command.decision);
+        if (command.decision === "cancel") {
+          this.resolveApprovals(command.threadId, "cancel");
+          this.running.get(command.threadId)?.interrupt();
+        }
         return { ok: true };
       }
       case "thread.sendMessage":
@@ -202,8 +232,15 @@ export class Engine {
     const thread = this.requireThread(command.threadId);
     if (this.running.has(thread.id)) throw new Error("The agent is still working. Stop it first or wait.");
     const project = this.requireProject(thread.projectId);
-    const agent = this.options.agents[project.agent];
-    if (!agent) throw new Error(`Agent "${project.agent}" is not available here.`);
+    const hasTurns = this.threadLogs.get(thread.id)?.some((e) => e.type === "turn.started") ?? false;
+    let agentKind = thread.agent ?? project.agent;
+    if (command.agent && command.agent !== agentKind) {
+      if (hasTurns) throw new Error("This thread already talks to another agent. Start a new thread to switch.");
+      this.requireAgent(project, command.agent);
+      agentKind = command.agent;
+      this.updateThread(thread.id, { agent: agentKind });
+    }
+    const agent = this.requireAgent(project, agentKind);
 
     const messageId = newId("msg");
     this.appendThread(thread.id, { type: "user.message", messageId, text: command.text });
@@ -226,6 +263,7 @@ export class Engine {
       prompt: command.text,
       accessMode: command.accessMode,
       resume: this.agentSessions[thread.id] ?? null,
+      requestApproval: (request) => this.requestApproval(thread.id, turnId, request),
     });
     this.running.set(thread.id, turn);
 
@@ -261,10 +299,49 @@ export class Engine {
         this.updateThread(thread.id, { status: "error" });
       } finally {
         this.running.delete(thread.id);
+        if (this.threads.has(thread.id)) this.resolveApprovals(thread.id, "expired");
       }
     })();
 
     return { ok: true, id: messageId };
+  }
+
+  // --- approvals ------------------------------------------------------------------
+
+  private requestApproval(threadId: string, turnId: string, request: ApprovalRequest): Promise<ApprovalDecision> {
+    if (!this.threads.has(threadId) || this.running.get(threadId) === undefined) return Promise.resolve("cancel");
+    const requestId = newId("apr");
+    return new Promise((resolve) => {
+      const open = this.approvals.get(threadId) ?? new Map();
+      open.set(requestId, resolve);
+      this.approvals.set(threadId, open);
+      this.appendThread(threadId, {
+        type: "approval.requested",
+        turnId,
+        requestId,
+        toolCallId: request.toolCallId ?? null,
+        kind: request.kind,
+        title: request.title,
+        detail: request.detail ?? null,
+        reason: request.reason ?? null,
+      });
+      this.updateThread(threadId, { pendingApprovals: open.size });
+    });
+  }
+
+  private resolveApproval(threadId: string, requestId: string, decision: ApprovalDecision | "expired") {
+    const open = this.approvals.get(threadId);
+    const resolve = open?.get(requestId);
+    if (!open || !resolve) return;
+    open.delete(requestId);
+    this.appendThread(threadId, { type: "approval.resolved", requestId, decision });
+    this.updateThread(threadId, { pendingApprovals: open.size });
+    resolve(decision === "expired" ? "cancel" : decision);
+  }
+
+  /** Answer every open request of a thread (stop, turn over, thread deleted). */
+  private resolveApprovals(threadId: string, decision: ApprovalDecision | "expired") {
+    for (const requestId of [...(this.approvals.get(threadId)?.keys() ?? [])]) this.resolveApproval(threadId, requestId, decision);
   }
 
   /** Stop all running agents (app quit). */
@@ -305,10 +382,17 @@ export class Engine {
     for (const l of this.threadListeners.get(threadId) ?? []) l(event);
   }
 
-  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status">>) {
+  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status" | "pendingApprovals" | "agent">>) {
     const thread = this.requireThread(threadId);
     const lastSeq = this.threadLogs.get(threadId)?.at(-1)?.seq ?? 0;
     this.appendWorkspace({ type: "thread.upserted", thread: { ...thread, ...patch, lastSeq, updatedAt: now() } });
+  }
+
+  private requireAgent(project: Project, kind: AgentKind): Agent {
+    const agent = this.options.agents[kind];
+    if (!agent) throw new Error(`Agent "${kind}" is not available on this runner.`);
+    if (kind !== "demo" && !project.path) throw new Error("Demo projects can only use the demo agent.");
+    return agent;
   }
 
   private requireProject(id: string): Project {

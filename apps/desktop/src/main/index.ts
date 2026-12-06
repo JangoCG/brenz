@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DemoAgent, Engine } from "@brenz/server";
-import { ClaudeCodeAgent, FileStore, GitWorktrees, startWebSocketServer } from "@brenz/server/node";
+import { ClaudeCodeAgent, CodexAgent, FileStore, GitWorktrees, startWebSocketServer } from "@brenz/server/node";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
 import { fixPath } from "./shellPath";
 
@@ -19,7 +19,7 @@ async function startServer() {
   engine = await Engine.create({
     store: new FileStore(join(app.getPath("userData"), "server")),
     workspaces: new GitWorktrees(join(app.getPath("home"), ".brenz", "worktrees")),
-    agents: { claude: new ClaudeCodeAgent(), demo: new DemoAgent() },
+    agents: { claude: new ClaudeCodeAgent(), codex: new CodexAgent(), demo: new DemoAgent() },
     version: app.getVersion(),
     pickFolder: async () => {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
