@@ -11,6 +11,7 @@
     "ios": "expo run:ios",
     "android": "expo run:android",
     "prebuild": "expo prebuild --clean",
+    "release:ios": "bash scripts/release-ios.sh",
     "export": "expo export --platform ios --platform android --output-dir dist",
     "export:web": "expo export --platform web --output-dir dist-web",
     "lint": "tsc -p tsconfig.json --noEmit",
