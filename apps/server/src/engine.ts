@@ -7,7 +7,9 @@ import {
   PROTOCOL_VERSION,
   type Project,
   type Thread,
+  type ThreadDiff,
   type ThreadEvent,
+  type ThreadWorkspace,
   type ThreadEventInput,
   type WorkspaceEvent,
   type WorkspaceSnapshot,
@@ -30,7 +32,15 @@ type Listener<T> = (value: T) => void;
 
 export interface WorkspaceProvider {
   /** Returns null if the folder is not a git repository (thread then works in the folder itself). */
-  createWorktree(project: Project, threadId: string): Promise<{ path: string; branch: string } | null>;
+  createWorktree(
+    project: Project,
+    threadId: string,
+  ): Promise<{ path: string; branch: string; baseSha?: string; baseBranch?: string } | null>;
+  /** Where a thread working in the folder itself starts from (HEAD), if it's a git repository. */
+  describe?(path: string): Promise<{ baseSha: string; baseBranch?: string } | null>;
+  diff?(workspace: ThreadWorkspace): Promise<ThreadDiff>;
+  commit?(workspace: ThreadWorkspace, message: string): Promise<{ sha: string; files: number }>;
+  openPullRequest?(workspace: ThreadWorkspace, pr: { title: string; body: string }): Promise<{ url: string; created: boolean }>;
 }
 
 /**
@@ -119,6 +129,14 @@ export class Engine {
     return log.filter((e) => e.seq > seq);
   }
 
+  async threadDiff(threadId: string): Promise<ThreadDiff> {
+    const thread = this.requireThread(threadId);
+    const provider = this.options.workspaces;
+    if (!provider?.diff || !thread.workspace.path)
+      return { available: false, base: null, branch: thread.workspace.branch, files: [], patch: "", truncated: false, dirty: false, commits: 0 };
+    return provider.diff(thread.workspace);
+  }
+
   pickFolder(): Promise<string | null> {
     return this.options.pickFolder ? this.options.pickFolder() : Promise.resolve(null);
   }
@@ -177,6 +195,10 @@ export class Engine {
           const worktree = await this.options.workspaces.createWorktree(project, id);
           if (worktree) workspace = { mode: "worktree", ...worktree };
         }
+        if (workspace.mode === "local" && project.path && this.options.workspaces?.describe) {
+          const base = await this.options.workspaces.describe(project.path);
+          if (base) workspace = { ...workspace, ...base };
+        }
         const agent = command.agent ?? project.agent;
         this.requireAgent(project, agent);
         const thread: Thread = {
@@ -211,6 +233,26 @@ export class Engine {
         this.resolveApprovals(command.threadId, "cancel");
         this.running.get(command.threadId)?.interrupt();
         return { ok: true };
+      }
+      case "thread.commit": {
+        const thread = this.requireIdleThread(command.threadId);
+        const provider = this.options.workspaces;
+        if (!provider?.commit || !thread.workspace.path) throw new Error("This thread has no git workspace.");
+        const { sha, files } = await provider.commit(thread.workspace, command.message);
+        this.appendThread(thread.id, { type: "workspace.committed", sha, message: command.message, files });
+        this.updateThread(thread.id, {});
+        return { ok: true, id: sha };
+      }
+      case "thread.openPullRequest": {
+        const thread = this.requireIdleThread(command.threadId);
+        const provider = this.options.workspaces;
+        if (!provider?.openPullRequest || !thread.workspace.path) throw new Error("This thread has no git workspace.");
+        const title = command.title?.trim() || thread.title;
+        const body = command.body ?? "Opened from a Brenz thread.";
+        const { url, created } = await provider.openPullRequest(thread.workspace, { title, body });
+        this.appendThread(thread.id, { type: "workspace.pullRequestOpened", url, branch: thread.workspace.branch ?? "", created });
+        this.updateThread(thread.id, {});
+        return { ok: true, url };
       }
       case "thread.respondApproval": {
         this.requireThread(command.threadId);
@@ -399,6 +441,12 @@ export class Engine {
     const p = this.projects.get(id);
     if (!p) throw new Error(`Unknown project ${id}`);
     return p;
+  }
+
+  private requireIdleThread(id: string): Thread {
+    const thread = this.requireThread(id);
+    if (this.running.has(id)) throw new Error("The agent is still working. Wait until it's done or stop it.");
+    return thread;
   }
 
   private requireThread(id: string): Thread {

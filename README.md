@@ -1,13 +1,15 @@
 # Brenz
 
-Open-source, local-first agent orchestrator. Run coding agents (Claude Code today) in parallel threads, each in its own git worktree, on your Mac or on any machine you own. No account, no central server. Working name.
+Open-source, local-first agent orchestrator. Run coding agents (Claude Code and Codex) in parallel threads, each in its own git worktree, on your Mac or on any machine you own. No account, no central server. Working name.
 
 ## Concepts
 
 - **Runner**: a computer that runs Brenz threads. Your Mac is one ("This Mac", embedded in the desktop app). Any other box (home server, VM) becomes one with `brenz serve`. Threads on a remote runner keep going while your laptop is closed; the app catches up when it reconnects.
 - **Project**: a repository folder on a runner.
 - **Thread**: one conversation with an agent, working in its own git worktree + branch (`brenz/<id>`).
-- **Agent**: what does the work. `claude` (the official Claude Code CLI with your own login) or `demo` (scripted, for trying things out).
+- **Agent**: what does the work, picked per thread. `claude` (the official Claude Code CLI with your own login), `codex` (the official Codex CLI via `codex app-server`, with your ChatGPT login or API key) or `demo` (scripted, for trying things out).
+- **Access mode**: *Supervised* (default) asks before the agent runs a command or changes a file, *Auto-accept edits* only asks for commands, *Full access* never asks.
+- **Changes**: each thread's diff against the commit it started from, with Commit and Open PR (pushes the branch; uses `gh` if installed, otherwise opens GitHub's compare page).
 
 Reach remote runners over Tailscale or any URL; each is protected by a token.
 
@@ -29,7 +31,7 @@ Every change to a thread is an event with a per-thread `seq` (append-only log, t
 
 ## Getting started
 
-Needs [Bun](https://bun.sh) and, for real agent runs, the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) signed in once (`claude`).
+Needs [Bun](https://bun.sh) and, for real agent runs, the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) signed in once (`claude`) and/or the [Codex CLI](https://github.com/openai/codex) (`npm i -g @openai/codex`, then `codex login`).
 
 ```sh
 bun install

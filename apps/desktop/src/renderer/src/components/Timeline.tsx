@@ -14,6 +14,8 @@ import {
   WrenchIcon,
   BotIcon,
   CircleStopIcon,
+  GitCommitHorizontalIcon,
+  GitPullRequestIcon,
 } from "lucide-react";
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -50,6 +52,30 @@ const TimelineRow = memo(function TimelineRow({ item }: { item: TimelineItem }) 
       return <TurnEndRow item={item} />;
     case "approval":
       return <ApprovalRow item={item} />;
+    case "commit":
+      return (
+        <div className="flex min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground">
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            <GitCommitHorizontalIcon className="size-3.5" />
+          </span>
+          <span className="shrink-0">Committed</span>
+          <span className="shrink-0 font-mono">{item.sha.slice(0, 7)}</span>
+          <span className="min-w-0 truncate text-foreground/80">{item.message.split("\n")[0]}</span>
+          <span className="shrink-0">· {item.files === 1 ? "1 file" : `${item.files} files`}</span>
+        </div>
+      );
+    case "pull-request":
+      return (
+        <div className="flex min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground">
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            <GitPullRequestIcon className="size-3.5" />
+          </span>
+          <span className="shrink-0">{item.created ? "Opened pull request" : "Pushed branch"}</span>
+          <a href={item.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-foreground/80 underline-offset-2 hover:underline">
+            {item.created ? item.url.replace(/^https?:\/\/(www\.)?github\.com\//, "") : "Finish the pull request on GitHub"}
+          </a>
+        </div>
+      );
   }
 });
 

@@ -102,7 +102,7 @@ test("threads get their own git worktree and branch", async () => {
 
   const local = await engine.dispatch({ type: "thread.create", projectId: (p as { id: string }).id, workspace: "local" });
   const localThread = engine.snapshot().threads.find((x) => x.id === (local as { id: string }).id)!;
-  expect(localThread.workspace).toEqual({ mode: "local", path: repo, branch: null });
+  expect(localThread.workspace).toMatchObject({ mode: "local", path: repo, branch: null, baseSha: expect.any(String) });
 });
 
 async function demoThread(engine: Engine) {

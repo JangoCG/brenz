@@ -27,6 +27,8 @@ export type TimelineItem =
       status: "pending" | ApprovalDecision | "expired";
       at: string;
     }
+  | { kind: "commit"; id: string; sha: string; message: string; files: number; at: string }
+  | { kind: "pull-request"; id: string; url: string; branch: string; created: boolean; at: string }
   | {
       kind: "turn-end";
       id: string;
@@ -159,6 +161,12 @@ export function projectThread(events: readonly ThreadEvent[]): ThreadView {
         if (existing?.kind === "approval") existing.status = e.decision;
         break;
       }
+      case "workspace.committed":
+        items.push({ kind: "commit", id: `commit:${e.seq}`, sha: e.sha, message: e.message, files: e.files, at: e.at });
+        break;
+      case "workspace.pullRequestOpened":
+        items.push({ kind: "pull-request", id: `pr:${e.seq}`, url: e.url, branch: e.branch, created: e.created, at: e.at });
+        break;
     }
   }
   const pendingApprovals = items.filter(

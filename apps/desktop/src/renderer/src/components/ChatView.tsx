@@ -8,6 +8,7 @@ import {
   FileEditIcon,
   FolderIcon,
   GitBranchIcon,
+  GitCompareArrowsIcon,
   LockIcon,
   LockOpenIcon,
   ServerIcon,
@@ -22,6 +23,7 @@ import { useClientState, useOpenThread, useThreadEvents } from "../state";
 import { BrenzMark } from "./BrenzLogo";
 import { type ApprovalItem, ApprovalPanel } from "./ApprovalPanel";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
+import { DiffPanel } from "./DiffPanel";
 import { Timeline } from "./Timeline";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -43,37 +45,53 @@ export function ChatView({ runner, thread, project }: { runner: Runner; thread: 
   useEffect(() => {
     stickToBottom.current = true;
   }, [thread.id]);
+  const [diffOpen, setDiffOpen] = useState(false);
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <ChatHeader runner={runner} thread={thread} project={project} />
-      <div
-        ref={scrollRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        {view.items.length === 0 ? (
-          <EmptyThread project={project} />
-        ) : (
-          <Timeline items={view.items} activeTurnStartedAt={view.activeTurn?.startedAt ?? null} />
-        )}
-      </div>
-      <Composer
-        client={runner.client}
-        thread={thread}
-        project={project}
-        running={thread.status === "running" || view.activeTurn !== null}
-        approvals={view.pendingApprovals}
-        started={events.some((e) => e.type === "turn.started")}
-      />
-    </main>
+    <div className="flex h-full min-h-0 min-w-0 flex-1">
+      <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <ChatHeader runner={runner} thread={thread} project={project} diffOpen={diffOpen} onToggleDiff={() => setDiffOpen((v) => !v)} />
+        <div
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          {view.items.length === 0 ? (
+            <EmptyThread project={project} />
+          ) : (
+            <Timeline items={view.items} activeTurnStartedAt={view.activeTurn?.startedAt ?? null} />
+          )}
+        </div>
+        <Composer
+          client={runner.client}
+          thread={thread}
+          project={project}
+          running={thread.status === "running" || view.activeTurn !== null}
+          approvals={view.pendingApprovals}
+          started={events.some((e) => e.type === "turn.started")}
+        />
+      </main>
+      {diffOpen ? <DiffPanel client={runner.client} thread={thread} onClose={() => setDiffOpen(false)} /> : null}
+    </div>
   );
 }
 
-function ChatHeader({ runner, thread, project }: { runner: Runner; thread: Thread; project: Project }) {
+function ChatHeader({
+  runner,
+  thread,
+  project,
+  diffOpen,
+  onToggleDiff,
+}: {
+  runner: Runner;
+  thread: Thread;
+  project: Project;
+  diffOpen: boolean;
+  onToggleDiff: () => void;
+}) {
   return (
     <header
       data-chat-header
@@ -100,8 +118,20 @@ function ChatHeader({ runner, thread, project }: { runner: Runner; thread: Threa
         </Badge>
       ) : null}
       <div className="flex-1" />
-      {thread.workspace.path ? (
+      {thread.workspace.path && !diffOpen ? (
         <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground lg:inline">{thread.workspace.path}</span>
+      ) : null}
+      {thread.workspace.path ? (
+        <Button
+          variant={diffOpen ? "secondary" : "ghost-muted"}
+          size="xs"
+          className="shrink-0"
+          aria-pressed={diffOpen}
+          onClick={onToggleDiff}
+        >
+          <GitCompareArrowsIcon />
+          Changes
+        </Button>
       ) : null}
     </header>
   );
