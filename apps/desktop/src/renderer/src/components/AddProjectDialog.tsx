@@ -1,5 +1,5 @@
 import type { AgentKind } from "@brenz/protocol";
-import { BotIcon, FolderOpenIcon, SparklesIcon } from "lucide-react";
+import { BotIcon, FolderOpenIcon, SparklesIcon, TerminalSquareIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { cn } from "~/lib/utils";
 import type { Runner } from "../connection";
@@ -101,7 +101,7 @@ function AddProjectForm({
                 </select>
               </label>
             ) : null}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <AgentOption
                 selected={agent === "claude"}
                 disabled={!agents.includes("claude")}
@@ -109,6 +109,14 @@ function AddProjectForm({
                 icon={<SparklesIcon className="size-4" />}
                 title="Claude Code"
                 description={agents.includes("claude") ? "Uses the claude CLI and your login" : "Needs the desktop app"}
+              />
+              <AgentOption
+                selected={agent === "codex"}
+                disabled={!agents.includes("codex")}
+                onSelect={() => setAgent("codex")}
+                icon={<TerminalSquareIcon className="size-4" />}
+                title="Codex"
+                description={agents.includes("codex") ? "Uses the codex CLI and your login" : "Needs the desktop app"}
               />
               <AgentOption
                 selected={agent === "demo"}
@@ -145,7 +153,7 @@ function AddProjectForm({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={agent === "claude" && !path.trim()}>
+            <Button type="submit" disabled={agent !== "demo" && !path.trim()}>
               Add project
             </Button>
           </DialogFooter>

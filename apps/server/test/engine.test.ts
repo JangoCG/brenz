@@ -205,3 +205,19 @@ test("approvals left open by a crash are expired on restart", async () => {
   expect(restarted.snapshot().threads[0]).toMatchObject({ status: "idle", pendingApprovals: 0 });
   engine.shutdown();
 });
+
+test("a thread can switch agents only before its first turn", async () => {
+  const fake = new DemoAgent(200);
+  const engine = await Engine.create({ store: new MemoryStore(), agents: { demo: new DemoAgent(200), claude: fake, codex: fake } });
+  const p = (await engine.dispatch({ type: "project.create", name: "R", path: "/tmp", agent: "claude" })) as { id: string };
+  const t = (await engine.dispatch({ type: "thread.create", projectId: p.id, workspace: "local" })) as { id: string };
+  expect(engine.snapshot().threads[0]?.agent).toBe("claude");
+  await engine.dispatch({ type: "thread.sendMessage", threadId: t.id, text: "hi", accessMode: "full", agent: "codex" });
+  expect(engine.snapshot().threads[0]?.agent).toBe("codex");
+  await until(() => engine.snapshot().threads[0]?.status === "idle");
+  const again = await engine.dispatch({ type: "thread.sendMessage", threadId: t.id, text: "hi", agent: "claude" });
+  expect(again).toMatchObject({ ok: false });
+  // Demo projects have no folder, so only the demo agent works there.
+  const d = (await engine.dispatch({ type: "project.create", name: "D", path: null, agent: "demo" })) as { id: string };
+  expect(await engine.dispatch({ type: "thread.create", projectId: d.id, agent: "codex" })).toMatchObject({ ok: false });
+});

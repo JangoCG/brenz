@@ -177,10 +177,13 @@ export class Engine {
           const worktree = await this.options.workspaces.createWorktree(project, id);
           if (worktree) workspace = { mode: "worktree", ...worktree };
         }
+        const agent = command.agent ?? project.agent;
+        this.requireAgent(project, agent);
         const thread: Thread = {
           id,
           projectId: command.projectId,
           title: command.title ?? "New thread",
+          agent,
           workspace,
           status: "idle",
           createdAt: at,
@@ -229,8 +232,15 @@ export class Engine {
     const thread = this.requireThread(command.threadId);
     if (this.running.has(thread.id)) throw new Error("The agent is still working. Stop it first or wait.");
     const project = this.requireProject(thread.projectId);
-    const agent = this.options.agents[project.agent];
-    if (!agent) throw new Error(`Agent "${project.agent}" is not available here.`);
+    const hasTurns = this.threadLogs.get(thread.id)?.some((e) => e.type === "turn.started") ?? false;
+    let agentKind = thread.agent ?? project.agent;
+    if (command.agent && command.agent !== agentKind) {
+      if (hasTurns) throw new Error("This thread already talks to another agent. Start a new thread to switch.");
+      this.requireAgent(project, command.agent);
+      agentKind = command.agent;
+      this.updateThread(thread.id, { agent: agentKind });
+    }
+    const agent = this.requireAgent(project, agentKind);
 
     const messageId = newId("msg");
     this.appendThread(thread.id, { type: "user.message", messageId, text: command.text });
@@ -372,10 +382,17 @@ export class Engine {
     for (const l of this.threadListeners.get(threadId) ?? []) l(event);
   }
 
-  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status" | "pendingApprovals">>) {
+  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status" | "pendingApprovals" | "agent">>) {
     const thread = this.requireThread(threadId);
     const lastSeq = this.threadLogs.get(threadId)?.at(-1)?.seq ?? 0;
     this.appendWorkspace({ type: "thread.upserted", thread: { ...thread, ...patch, lastSeq, updatedAt: now() } });
+  }
+
+  private requireAgent(project: Project, kind: AgentKind): Agent {
+    const agent = this.options.agents[kind];
+    if (!agent) throw new Error(`Agent "${kind}" is not available on this runner.`);
+    if (kind !== "demo" && !project.path) throw new Error("Demo projects can only use the demo agent.");
+    return agent;
   }
 
   private requireProject(id: string): Project {

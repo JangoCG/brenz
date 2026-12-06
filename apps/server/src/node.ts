@@ -3,3 +3,4 @@ export { FileStore } from "./fileStore";
 export { GitWorktrees } from "./worktrees";
 export { startWebSocketServer, type WebSocketServerOptions } from "./websocketServer";
 export { ClaudeCodeAgent, ClaudeStreamMapper, toolTitle, type ClaudeAgentOptions } from "./agents/claude";
+export { CodexAgent, CodexEventMapper, type CodexAgentOptions } from "./agents/codex";
