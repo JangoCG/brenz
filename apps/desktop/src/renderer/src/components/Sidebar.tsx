@@ -9,6 +9,7 @@ import {
   LaptopIcon,
   MoreHorizontalIcon,
   ServerIcon,
+  ShieldIcon,
   SquarePenIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -330,7 +331,12 @@ function ThreadRow({
       >
         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-sidebar-muted-foreground group-hover/thread:invisible">
-          {thread.status === "running" ? (
+          {thread.pendingApprovals ? (
+            <span className="flex items-center gap-1 text-warning" title="Waiting for your approval">
+              <ShieldIcon className="size-3.5" />
+              Approve
+            </span>
+          ) : thread.status === "running" ? (
             <Spinner className="size-3.5 text-primary" />
           ) : thread.status === "error" ? (
             <CircleAlertIcon className="size-3.5 text-destructive" />

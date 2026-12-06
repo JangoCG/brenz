@@ -1,8 +1,11 @@
-import type { AccessMode, Project, Thread, ThreadEventInput } from "@brenz/protocol";
+import type { AccessMode, ApprovalDecision, ApprovalKind, Project, Thread, ThreadEventInput } from "@brenz/protocol";
 
 /** What an agent emits during a turn. turn.started/turn.completed are emitted by the engine. */
 export type AgentEvent =
-  | Exclude<ThreadEventInput, { type: "turn.started" | "turn.completed" | "user.message" | "thread.renamed" }>
+  | Exclude<
+      ThreadEventInput,
+      { type: "turn.started" | "turn.completed" | "user.message" | "thread.renamed" | "approval.requested" | "approval.resolved" }
+    >
   | { type: "agent.session"; sessionId: string };
 
 export interface AgentTurnInput {
@@ -13,6 +16,20 @@ export interface AgentTurnInput {
   accessMode: AccessMode;
   /** Resume token from a previous turn of this thread (e.g. Claude session id). */
   resume: string | null;
+  /**
+   * Ask the user for permission (shown as an approval card in the app). Resolves once they answer,
+   * or with "cancel" when the turn is stopped first. Like a blocking Spring `@PreAuthorize` that
+   * waits for a human.
+   */
+  requestApproval(request: ApprovalRequest): Promise<ApprovalDecision>;
+}
+
+export interface ApprovalRequest {
+  kind: ApprovalKind;
+  title: string;
+  detail?: string | null;
+  reason?: string | null;
+  toolCallId?: string | null;
 }
 
 export interface AgentTurnResult {

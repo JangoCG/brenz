@@ -44,6 +44,22 @@ export class DemoAgent implements Agent {
         } else {
           const toolCallId = newId("tool");
           queue.push({ type: "tool.call", turnId: input.turnId, toolCallId, name: step.tool, title: step.title, input: step.input });
+          const kind = step.tool === "Bash" ? "command" : step.tool === "Edit" ? "fileChange" : null;
+          const asks = kind === "command" ? input.accessMode !== "full" : kind === "fileChange" && input.accessMode === "supervised";
+          if (kind && asks) {
+            const decision = await input.requestApproval({
+              kind,
+              toolCallId,
+              title: kind === "command" ? `Run ${step.title}` : step.title,
+              detail: kind === "command" ? String((step.input as { command?: string }).command ?? step.title) : demoDiff(step.input),
+            });
+            if (interrupted || decision === "cancel") break;
+            if (decision === "decline") {
+              queue.push({ type: "tool.result", turnId: input.turnId, toolCallId, output: "The user declined this action.", isError: true });
+              await sleep(150);
+              continue;
+            }
+          }
           await sleep(step.ms ?? 600);
           if (interrupted) break;
           queue.push({
@@ -69,6 +85,11 @@ export class DemoAgent implements Agent {
       },
     };
   }
+}
+
+function demoDiff(input: unknown): string {
+  const i = input as { file_path?: string; old_string?: string; new_string?: string };
+  return `--- a/${i.file_path}\n+++ b/${i.file_path}\n-${i.old_string ?? ""}\n+${i.new_string ?? ""}`;
 }
 
 function chunks(text: string): string[] {

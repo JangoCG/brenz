@@ -1,23 +1,38 @@
-import { spawn } from "node:child_process";
 import { relative, isAbsolute } from "node:path";
-import { createInterface } from "node:readline";
+import { type CanUseTool, type PermissionMode, type PermissionResult, query } from "@anthropic-ai/claude-agent-sdk";
+import type { AccessMode, ApprovalKind } from "@brenz/protocol";
 import { newId } from "../ids";
-import { type Agent, type AgentEvent, type AgentTurn, type AgentTurnInput, type AgentTurnResult, EventQueue } from "./agent";
+import {
+  type Agent,
+  type AgentEvent,
+  type AgentTurn,
+  type AgentTurnInput,
+  type AgentTurnResult,
+  type ApprovalRequest,
+  EventQueue,
+} from "./agent";
 
 export interface ClaudeAgentOptions {
-  /** Path or name of the claude binary. Default: "claude" from PATH. */
+  /** Path of a `claude` executable. Default: the Claude Code build that ships with the Agent SDK. */
   binary?: string;
   /** Extra env, e.g. CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`. */
   env?: Record<string, string>;
   model?: string;
 }
 
+const PERMISSION_MODE: Record<AccessMode, PermissionMode> = {
+  supervised: "default",
+  autoEdit: "acceptEdits",
+  full: "bypassPermissions",
+};
+
 /**
- * Runs the official Claude Code CLI headless, one process per turn:
- *
- *   claude -p <prompt> --output-format stream-json --verbose --include-partial-messages [--resume <session>]
- *
- * and maps its JSON lines to Brenz events. The user's own Claude login/subscription is used.
+ * Runs Claude Code through the official Agent SDK (`@anthropic-ai/claude-agent-sdk`), one
+ * `query()` per turn, resumed by session id. Same engine and login as the `claude` CLI (your own
+ * Claude subscription), but with a `canUseTool` callback: whenever Claude wants to run a command
+ * or edit a file that its permission mode doesn't allow, we ask the user in the app and wait.
+ * The SDK yields the same messages as `claude -p --output-format stream-json`, so the mapper below
+ * is shared with that format.
  */
 export class ClaudeCodeAgent implements Agent {
   constructor(private readonly options: ClaudeAgentOptions = {}) {}
@@ -34,82 +49,147 @@ export class ClaudeCodeAgent implements Agent {
       };
     }
 
-    const args = [
-      "-p",
-      input.prompt,
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--include-partial-messages",
-      "--permission-mode",
-      input.accessMode === "full" ? "bypassPermissions" : "acceptEdits",
-    ];
-    if (input.resume) args.push("--resume", input.resume);
-    if (this.options.model) args.push("--model", this.options.model);
+    const abort = new AbortController();
+    let interrupted = false;
 
-    const child = spawn(this.options.binary ?? "claude", args, {
-      cwd,
-      env: { ...process.env, ...this.options.env },
-      stdio: ["ignore", "pipe", "pipe"],
+    const canUseTool: CanUseTool = async (toolName, toolInput, options): Promise<PermissionResult> => {
+      if (toolName === "AskUserQuestion")
+        return {
+          behavior: "deny",
+          message: "Brenz can't show interactive questions yet. Ask the user in your reply instead and end your turn.",
+          toolUseID: options.toolUseID,
+        };
+      const request = approvalRequest(toolName, toolInput, cwd, options);
+      const decision = await input.requestApproval(request);
+      switch (decision) {
+        case "accept":
+          return { behavior: "allow", updatedInput: toolInput, toolUseID: options.toolUseID };
+        case "acceptForSession":
+          return {
+            behavior: "allow",
+            updatedInput: toolInput,
+            updatedPermissions: options.suggestions,
+            toolUseID: options.toolUseID,
+          };
+        case "decline":
+          return { behavior: "deny", message: "The user declined this action.", toolUseID: options.toolUseID };
+        case "cancel":
+          return { behavior: "deny", message: "The user stopped the turn.", interrupt: true, toolUseID: options.toolUseID };
+      }
+    };
+
+    const stream = query({
+      prompt: input.prompt,
+      options: {
+        cwd,
+        abortController: abort,
+        includePartialMessages: true,
+        permissionMode: PERMISSION_MODE[input.accessMode],
+        allowDangerouslySkipPermissions: input.accessMode === "full",
+        canUseTool,
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        settingSources: ["user", "project", "local"],
+        env: { ...process.env, ...this.options.env } as Record<string, string>,
+        ...(input.resume ? { resume: input.resume } : {}),
+        ...(this.options.model ? { model: this.options.model } : {}),
+        ...(this.options.binary ? { pathToClaudeCodeExecutable: this.options.binary } : {}),
+      },
     });
 
     const mapper = new ClaudeStreamMapper(input.turnId, cwd);
-    let final: AgentTurnResult | null = null;
-    let interrupted = false;
-    let stderr = "";
-
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      if (!line.trim()) return;
-      let message: ClaudeLine;
+    const result = (async (): Promise<AgentTurnResult> => {
+      let final: AgentTurnResult | null = null;
       try {
-        message = JSON.parse(line) as ClaudeLine;
-      } catch {
-        return;
-      }
-      for (const event of mapper.map(message)) queue.push(event);
-      if (message.type === "result") {
-        final = {
-          outcome: message.is_error ? "failed" : "completed",
-          error: message.is_error ? String(message.result ?? message.subtype ?? "Claude failed") : undefined,
-          costUsd: typeof message.total_cost_usd === "number" ? message.total_cost_usd : undefined,
-        };
-      }
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr = (stderr + String(chunk)).slice(-4000);
-    });
-
-    const result = new Promise<AgentTurnResult>((resolve) => {
-      const finish = (r: AgentTurnResult) => {
+        for await (const message of stream) {
+          for (const event of mapper.map(message as ClaudeLine)) queue.push(event);
+          if (message.type === "result") {
+            const m = message as Extract<ClaudeLine, { type: "result" }>;
+            final = {
+              outcome: m.is_error ? "failed" : "completed",
+              error: m.is_error ? resultError(m) : undefined,
+              costUsd: typeof m.total_cost_usd === "number" ? m.total_cost_usd : undefined,
+            };
+          }
+        }
+        if (interrupted) return { outcome: "interrupted" };
+        return final ?? { outcome: "completed" };
+      } catch (error) {
+        if (interrupted) return { outcome: "interrupted" };
+        return { outcome: "failed", error: describeError(error) };
+      } finally {
         queue.end();
-        resolve(r);
-      };
-      child.on("error", (error) =>
-        finish({
-          outcome: "failed",
-          error:
-            (error as NodeJS.ErrnoException).code === "ENOENT"
-              ? "The `claude` CLI was not found. Install Claude Code and run `claude` once to sign in."
-              : error.message,
-        }),
-      );
-      child.on("close", (code) => {
-        if (interrupted) return finish({ outcome: "interrupted" });
-        if (final) return finish(final);
-        finish({ outcome: code === 0 ? "completed" : "failed", error: code === 0 ? undefined : stderr.trim() || `claude exited with ${code}` });
-      });
-    });
+      }
+    })();
 
     return {
       events: queue,
       result,
       interrupt() {
+        if (interrupted) return;
         interrupted = true;
-        child.kill("SIGINT");
-        setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 3000).unref?.();
+        void stream.interrupt().catch(() => {});
+        // Give Claude a moment to stop cleanly, then kill the process.
+        setTimeout(() => abort.abort(), 3000).unref?.();
       },
     };
   }
+}
+
+function resultError(m: Extract<ClaudeLine, { type: "result" }>): string {
+  if (typeof m.result === "string" && m.result) return m.result;
+  const errors = (m as { errors?: unknown }).errors;
+  if (Array.isArray(errors) && errors.length) return errors.map(String).join("\n");
+  return String(m.subtype ?? "Claude failed");
+}
+
+function describeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/ENOENT|not found|spawn/i.test(message) && /claude/i.test(message))
+    return "Claude Code could not be started. Install Claude Code and run `claude` once to sign in.";
+  return message;
+}
+
+/** What the approval card shows for a Claude tool call. */
+export function approvalRequest(
+  toolName: string,
+  input: Record<string, unknown>,
+  cwd: string,
+  options: { toolUseID?: string; title?: string; decisionReason?: string; blockedPath?: string } = {},
+): ApprovalRequest {
+  const str = (key: string) => (typeof input[key] === "string" ? (input[key] as string) : null);
+  let kind: ApprovalKind = "other";
+  let detail: string | null = null;
+  if (toolName === "Bash") {
+    kind = "command";
+    detail = str("command");
+  } else if (toolName === "Edit" || toolName === "MultiEdit" || toolName === "Write" || toolName === "NotebookEdit") {
+    kind = "fileChange";
+    detail = editPreview(toolName, input);
+  } else detail = JSON.stringify(input, null, 2);
+  const title =
+    kind === "command" ? (str("description") ?? `Run ${str("command") ?? "command"}`) : (options.title ?? toolTitle(toolName, input, cwd));
+  return {
+    kind,
+    title,
+    detail,
+    reason: options.decisionReason ?? (options.blockedPath ? `Outside the workspace: ${options.blockedPath}` : null),
+    toolCallId: options.toolUseID ?? null,
+  };
+}
+
+function editPreview(toolName: string, input: Record<string, unknown>): string {
+  const path = String(input.file_path ?? input.notebook_path ?? "file");
+  const lines = (text: unknown, prefix: string) =>
+    String(text ?? "")
+      .split("\n")
+      .map((l) => prefix + l)
+      .join("\n");
+  const header = `--- a/${path}\n+++ b/${path}`;
+  if (toolName === "Write") return `${header}\n${lines(input.content, "+")}`;
+  if (toolName === "MultiEdit" && Array.isArray(input.edits))
+    return [header, ...input.edits.map((e: Record<string, unknown>) => `@@\n${lines(e.old_string, "-")}\n${lines(e.new_string, "+")}`)].join("\n");
+  if (toolName === "NotebookEdit") return `${header}\n${lines(input.new_source, "+")}`;
+  return `${header}\n@@\n${lines(input.old_string, "-")}\n${lines(input.new_string, "+")}`;
 }
 
 // --- stream-json mapping -----------------------------------------------------

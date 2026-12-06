@@ -1,4 +1,4 @@
-import type { ThreadEvent } from "@brenz/protocol";
+import type { ApprovalDecision, ApprovalKind, ThreadEvent } from "@brenz/protocol";
 
 export type TimelineItem =
   | { kind: "user"; id: string; text: string; at: string }
@@ -12,6 +12,19 @@ export type TimelineItem =
       input: unknown;
       output: string | null;
       status: "running" | "done" | "error";
+      at: string;
+    }
+  | {
+      kind: "approval";
+      /** = requestId */
+      id: string;
+      turnId: string;
+      toolCallId: string | null;
+      approvalKind: ApprovalKind;
+      title: string;
+      detail: string | null;
+      reason: string | null;
+      status: "pending" | ApprovalDecision | "expired";
       at: string;
     }
   | {
@@ -31,6 +44,8 @@ export interface ThreadView {
   /** Id of the turn currently running, if any. */
   activeTurn: { turnId: string; startedAt: string } | null;
   title: string | null;
+  /** Approval requests still waiting for an answer, oldest first. */
+  pendingApprovals: Extract<TimelineItem, { kind: "approval" }>[];
 }
 
 /**
@@ -43,6 +58,7 @@ export function projectThread(events: readonly ThreadEvent[]): ThreadView {
   const assistantIndex = new Map<string, number>();
   const toolIndex = new Map<string, number>();
   const turnStarts = new Map<string, string>();
+  const approvalIndex = new Map<string, number>();
   let activeTurn: ThreadView["activeTurn"] = null;
   let title: string | null = null;
 
@@ -122,7 +138,31 @@ export function projectThread(events: readonly ThreadEvent[]): ThreadView {
       case "thread.renamed":
         title = e.title;
         break;
+      case "approval.requested":
+        approvalIndex.set(e.requestId, items.length);
+        items.push({
+          kind: "approval",
+          id: e.requestId,
+          turnId: e.turnId,
+          toolCallId: e.toolCallId,
+          approvalKind: e.kind,
+          title: e.title,
+          detail: e.detail,
+          reason: e.reason,
+          status: "pending",
+          at: e.at,
+        });
+        break;
+      case "approval.resolved": {
+        const i = approvalIndex.get(e.requestId);
+        const existing = i === undefined ? undefined : items[i];
+        if (existing?.kind === "approval") existing.status = e.decision;
+        break;
+      }
     }
   }
-  return { items, activeTurn, title };
+  const pendingApprovals = items.filter(
+    (i): i is Extract<TimelineItem, { kind: "approval" }> => i.kind === "approval" && i.status === "pending",
+  );
+  return { items, activeTurn, title, pendingApprovals };
 }
