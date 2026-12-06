@@ -1,7 +1,7 @@
 {
   "name": "brenz",
   "private": true,
-  "packageManager": "bun@1.3.0",
+  "packageManager": "bun@1.4.4",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "build": "turbo run build",
