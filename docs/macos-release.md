@@ -41,16 +41,22 @@ xcrun stapler validate release/Brenz-*.dmg
 
 Only arm64 is built. The Claude agent runs the Claude Code binary from `@anthropic-ai/claude-agent-sdk-darwin-<arch>`, and an arm64 Mac installs only the arm64 package. An x64 dmg needs that package installed for x64 (or a build on an x64 runner) before `x64` goes back into `mac.target`.
 
-## In GitHub Actions (not set up yet)
+## In GitHub Actions
 
-Run on `macos-latest` (arm64). electron-builder reads its credentials from the environment, so no keychain profile is needed:
+`.github/workflows/release.yml` builds the app on `macos-latest` (arm64) for every nightly and
+stable release (see [releases.md](releases.md)). electron-builder reads its credentials from the
+environment, so no keychain profile is needed:
 
 | Secret | Env var for electron-builder | Content |
 | --- | --- | --- |
-| `APPLE_CERTIFICATE_P12` | `CSC_LINK` | the Developer ID Application `.p12`, base64 |
+| `APPLE_CERTIFICATE_P12` | `CSC_LINK` | the Developer ID Application `.p12`, base64 (`base64 -i cert.p12 \| pbcopy`) |
 | `APPLE_CERTIFICATE_PASSWORD` | `CSC_KEY_PASSWORD` | its password |
-| `APPLE_API_KEY` | `APPLE_API_KEY` | path to the App Store Connect `.p8`; write the secret to a file in `$RUNNER_TEMP` first |
+| `APPLE_API_KEY` | `APPLE_API_KEY` | the content of the App Store Connect `AuthKey_XXXX.p8`; the workflow writes it to a file in `$RUNNER_TEMP` |
 | `APPLE_API_KEY_ID` | `APPLE_API_KEY_ID` | key id |
 | `APPLE_API_ISSUER` | `APPLE_API_ISSUER` | issuer id |
 
-The secret names match the ones the murr release workflow already uses. Then `bun install --frozen-lockfile` and `bun run release:mac` in `apps/desktop`: with `APPLE_API_KEY` set, the script uses the API key for the dmg as well. Gate the secrets to tag builds, as murr does, and upload `apps/desktop/release/*.dmg` to the release.
+Without `APPLE_CERTIFICATE_P12` the workflow still builds, unsigned, with a warning. macOS does not
+let electron-updater replace an unsigned app, so installs from such a build never update.
+
+The build makes a dmg (for downloads) and a zip (what electron-updater installs), plus
+`latest-mac.yml` or `nightly-mac.yml`, the updater manifest for the channel.

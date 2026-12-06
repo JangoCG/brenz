@@ -98,13 +98,31 @@ describe("sign-in detection", () => {
 });
 
 describe("websocket server", () => {
+  test("an update trial answers /healthz but turns clients away until committed", async () => {
+    const engine = await Engine.create({ store: new MemoryStore(), agents: { demo: new DemoAgent() } });
+    let open = false;
+    const server = await startWebSocketServer(engine, { port: 0, version: "1.2.3", gate: { open: () => open } });
+    try {
+      expect(await (await fetch(`http://127.0.0.1:${server.port}/healthz`)).json()).toEqual({ ok: true, app: "brenz-runner", version: "1.2.3", trial: true });
+      const closeCode = await new Promise<number>((resolve) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+        socket.onclose = (event) => resolve(event.code);
+      });
+      expect(closeCode).toBe(1013);
+      open = true;
+      expect(await (await fetch(`http://127.0.0.1:${server.port}/healthz`)).json()).toMatchObject({ trial: false });
+    } finally {
+      server.close();
+    }
+  });
+
   test("serves /healthz and requires the token", async () => {
     const engine = await Engine.create({ store: new MemoryStore(), agents: { demo: new DemoAgent() } });
     const server = await startWebSocketServer(engine, { port: 0, token: "secret" });
     try {
       const health = await fetch(`http://127.0.0.1:${server.port}/healthz`);
       expect(health.status).toBe(200);
-      expect(await health.json()).toEqual({ ok: true, app: "brenz-runner" });
+      expect(await health.json()).toEqual({ ok: true, app: "brenz-runner", trial: false });
       expect((await fetch(`http://127.0.0.1:${server.port}/other`)).status).toBe(404);
 
       const hello = (token: string) =>

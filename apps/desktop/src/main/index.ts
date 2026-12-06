@@ -12,6 +12,7 @@ import {
 } from "@brenz/server/node";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, shell } from "electron";
 import { fixPath } from "./shellPath";
+import { setupUpdates } from "./updates";
 
 /**
  * Local-first: this Mac is a Brenz runner. The server (engine + agents) runs inside the Electron
@@ -137,6 +138,7 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   await startServer();
+  setupUpdates();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

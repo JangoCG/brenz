@@ -8,17 +8,35 @@ export interface WebSocketServerOptions {
   /** 127.0.0.1 by default: only this machine. Use 0.0.0.0 or a Tailscale IP to expose it, with a token. */
   host?: string;
   token?: string;
+  /** Reported by /healthz, so the launcher can tell a new version came up. */
+  version?: string;
+  /**
+   * Closed while the runner is an uncommitted update trial (see update/launcher.ts): /healthz
+   * answers, clients are turned away until the launcher commits the update.
+   */
+  gate?: { open(): boolean };
+  /** Extra /healthz fields, e.g. how the last update ended. */
+  health?: () => Record<string, unknown>;
 }
 
 /**
  * Serves the Brenz protocol as JSON frames over a plain WebSocket at ws://host:port/ws.
- * GET /healthz answers 200 (for Docker health checks and "is it up?" probes); it reveals nothing else.
+ * GET /healthz answers 200 with the version (for Docker health checks, the update launcher and
+ * "is it up?" probes); it reveals nothing else.
  */
 export function startWebSocketServer(engine: Engine, options: WebSocketServerOptions): Promise<{ port: number; close(): void }> {
   const http = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/healthz") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, app: "brenz-runner" }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          app: "brenz-runner",
+          version: options.version,
+          trial: options.gate ? !options.gate.open() : false,
+          ...options.health?.(),
+        }),
+      );
       return;
     }
     res.writeHead(404, { "content-type": "text/plain" });
@@ -26,6 +44,10 @@ export function startWebSocketServer(engine: Engine, options: WebSocketServerOpt
   });
   const wss = new WebSocketServer({ server: http, path: "/ws" });
   wss.on("connection", (socket) => {
+    if (options.gate && !options.gate.open()) {
+      socket.close(1013, "Runner is updating, try again shortly");
+      return;
+    }
     const conn = connect(engine, (frame) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(frame)), {
       token: options.token,
     });

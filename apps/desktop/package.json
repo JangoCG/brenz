@@ -11,7 +11,7 @@
     "build": "electron-vite build",
     "build:web": "vite build --config vite.web.config.ts",
     "preview": "electron-vite preview",
-    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "lint": "tsc -p tsconfig.json",
     "release:mac": "./scripts/release-mac.sh"
   },
@@ -22,6 +22,7 @@
     "@brenz/protocol": "workspace:*",
     "@brenz/server": "workspace:*",
     "class-variance-authority": "^0.7.1",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.564.0",
     "qrcode": "^1",
     "react": "^19.3.1",
@@ -67,6 +68,12 @@
           "arch": [
             "arm64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
         }
       ],
       "hardenedRuntime": true,
@@ -87,6 +94,12 @@
     "dmg": {
       "sign": true,
       "artifactName": "${productName}-${version}-${arch}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/jangocg/brenz/releases/download/update-feed"
+      }
+    ]
   }
 }

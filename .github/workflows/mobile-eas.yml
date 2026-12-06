@@ -1,0 +1,113 @@
+name: Mobile EAS
+
+# Mobile updates the way T3 Code ships them (its mobile-eas-production.yml):
+#
+#   - every merge to main that touches the app publishes an over-the-air update (EAS Update) to
+#     the "production" channel. With the fingerprint runtime-version policy (apps/mobile/app.config.ts)
+#     it reaches only store builds whose native code matches.
+#   - when a platform has no build for the current fingerprint (native code changed), a new store
+#     build is started on EAS and submitted (TestFlight / Play internal track).
+#
+# Fingerprints are computed here on Linux for both the check and the update, so they agree.
+# Off until the EXPO_TOKEN secret and the EAS_PROJECT_ID variable exist (docs/releases.md).
+#
+# PAUSED for now: mobile builds and OTA updates are made locally (docs/releases.md). Only a manual
+# run starts this workflow. To turn it on, uncomment the push trigger below.
+on:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - apps/mobile/**
+  #     - packages/**
+  #     - bun.lock
+  #     - .github/workflows/mobile-eas.yml
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto: OTA, plus a store build where native code changed. build: force store builds. update: OTA only."
+        type: choice
+        default: auto
+        options: [auto, build, update]
+      platform:
+        description: "Platform"
+        type: choice
+        default: all
+        options: [all, ios, android]
+      message:
+        description: "OTA update message (defaults to the commit subject)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    name: EAS production ${{ inputs.mode || 'auto' }}
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Serialize so OTAs publish in merge order; a burst of merges collapses into one run.
+    concurrency:
+      group: mobile-eas-production
+      cancel-in-progress: false
+    env:
+      APP_VARIANT: production
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      MODE: ${{ inputs.mode || 'auto' }}
+      PLATFORMS: ${{ (inputs.platform == 'ios' || inputs.platform == 'android') && inputs.platform || 'ios android' }}
+    steps:
+      - id: enabled
+        run: |
+          if [[ -n "$EXPO_TOKEN" && -n "$EAS_PROJECT_ID" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::EXPO_TOKEN secret or EAS_PROJECT_ID variable not set: skipping EAS."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.enabled.outputs.enabled == 'true'
+      - uses: oven-sh/setup-bun@v2
+        if: steps.enabled.outputs.enabled == 'true'
+        with:
+          bun-version-file: package.json
+      - if: steps.enabled.outputs.enabled == 'true'
+        run: bun install --frozen-lockfile --ignore-scripts
+      - uses: expo/expo-github-action@v8
+        if: steps.enabled.outputs.enabled == 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+          packager: bun
+
+      - name: Store builds for new fingerprints
+        if: steps.enabled.outputs.enabled == 'true' && env.MODE != 'update'
+        working-directory: apps/mobile
+        run: |
+          for platform in $PLATFORMS; do
+            fingerprint="$(bunx expo-updates runtimeversion:resolve --platform "$platform" | tail -n1 | jq -r .runtimeVersion)"
+            echo "$platform fingerprint: $fingerprint"
+            existing="$(eas build:list --platform "$platform" --runtime-version "$fingerprint" --build-profile production \
+              --limit 10 --json --non-interactive | jq '[.[] | select(.status != "ERRORED" and .status != "CANCELED")] | length')"
+            if [[ "$MODE" == "build" || "$existing" == "0" ]]; then
+              echo "::notice::Starting a $platform store build for fingerprint $fingerprint."
+              eas build --profile production --platform "$platform" --auto-submit --non-interactive --no-wait
+            else
+              echo "$platform already has a build for $fingerprint; the OTA covers it."
+            fi
+          done
+        shell: bash
+
+      - name: Publish OTA update
+        if: steps.enabled.outputs.enabled == 'true' && env.MODE != 'build'
+        working-directory: apps/mobile
+        env:
+          MESSAGE: ${{ inputs.message || github.event.head_commit.message }}
+        run: |
+          platform=all
+          [[ "$PLATFORMS" == "ios" || "$PLATFORMS" == "android" ]] && platform="$PLATFORMS"
+          eas update --channel production --environment production --platform "$platform" \
+            --message "$(printf '%s' "${MESSAGE:-$GITHUB_SHA}" | head -n1)" --non-interactive
+        shell: bash

@@ -1,0 +1,14 @@
+{
+  "name": "brenz",
+  "version": "0.0.1",
+  "description": "Brenz runner CLI: run coding agents on your own machines. Downloads the brenz binary for this release.",
+  "license": "MIT",
+  "homepage": "https://brenz.app",
+  "repository": { "type": "git", "url": "git+https://github.com/jangocg/brenz.git", "directory": "packages/cli" },
+  "bin": { "brenz": "bin/brenz.js" },
+  "files": ["bin"],
+  "engines": { "node": ">=20" },
+  "os": ["darwin", "linux"],
+  "cpu": ["x64", "arm64"],
+  "publishConfig": { "access": "public", "provenance": true }
+}
