@@ -42,6 +42,8 @@ export function connect(engine: Engine, push: (frame: ServerFrame) => void, opti
           return respond(frame.id, engine.threadEventsAfter(frame.threadId, frame.afterSeq));
         case "command":
           return respond(frame.id, await engine.dispatch(frame.command));
+        case "threadDiff":
+          return respond(frame.id, await engine.threadDiff(frame.threadId));
         case "pickFolder":
           return respond(frame.id, { path: await engine.pickFolder() });
         case "unsubscribe":

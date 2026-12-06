@@ -8,6 +8,7 @@ import {
   type Project,
   type Thread,
   type ThreadEvent,
+  type ThreadDiff,
   type ThreadEventInput,
   type WorkspaceEvent,
   type WorkspaceSnapshot,
@@ -30,7 +31,14 @@ type Listener<T> = (value: T) => void;
 
 export interface WorkspaceProvider {
   /** Returns null if the folder is not a git repository (thread then works in the folder itself). */
-  createWorktree(project: Project, threadId: string): Promise<{ path: string; branch: string } | null>;
+  createWorktree(
+    project: Project,
+    threadId: string,
+  ): Promise<{ path: string; branch: string; baseRef?: string | null; baseCommit?: string | null } | null>;
+  /** What the thread changed vs. its base (git only). */
+  diff?(thread: Thread): Promise<ThreadDiff>;
+  commit?(thread: Thread, message: string): Promise<{ commit: string; files: number }>;
+  openPullRequest?(thread: Thread, input: { title: string; body: string }): Promise<{ url: string; base: string; created: boolean }>;
 }
 
 /**
@@ -117,6 +125,13 @@ export class Engine {
     const log = this.threadLogs.get(threadId);
     if (!log) throw new Error(`Unknown thread ${threadId}`);
     return log.filter((e) => e.seq > seq);
+  }
+
+  threadDiff(threadId: string): Promise<ThreadDiff> {
+    const thread = this.requireThread(threadId);
+    const diff = this.options.workspaces?.diff;
+    if (!diff || !thread.workspace.path) throw new Error("This thread has no git workspace to diff.");
+    return diff.call(this.options.workspaces, thread);
   }
 
   pickFolder(): Promise<string | null> {
@@ -225,6 +240,32 @@ export class Engine {
       }
       case "thread.sendMessage":
         return this.sendMessage(command);
+      case "thread.commit": {
+        const thread = this.requireIdleGitThread(command.threadId, "commit");
+        const message = command.message?.trim() || thread.title;
+        const { commit, files } = await this.options.workspaces!.commit!(thread, message);
+        this.appendThread(thread.id, { type: "git.committed", commit, message, files });
+        this.updateThread(thread.id, {});
+        return { ok: true, id: commit };
+      }
+      case "thread.openPullRequest": {
+        let thread = this.requireIdleGitThread(command.threadId, "openPullRequest");
+        const title = command.title?.trim() || thread.title;
+        // Uncommitted work goes into the pull request too.
+        const diff = await this.options.workspaces!.diff?.(thread);
+        if (diff && diff.uncommittedFiles > 0 && this.options.workspaces!.commit) {
+          const { commit, files } = await this.options.workspaces!.commit(thread, title);
+          this.appendThread(thread.id, { type: "git.committed", commit, message: title, files });
+        }
+        const body = command.body ?? `Opened from the Brenz thread "${thread.title}".`;
+        const pr = await this.options.workspaces!.openPullRequest!(thread, { title, body });
+        thread = this.requireThread(thread.id);
+        if (pr.created || thread.pullRequestUrl !== pr.url)
+          this.appendThread(thread.id, { type: "pullRequest.opened", url: pr.url, branch: thread.workspace.branch ?? "", base: pr.base });
+        // Only a real PR link is remembered; a compare page is just where the user finishes it.
+        this.updateThread(thread.id, /\/pull\/\d+/.test(pr.url) ? { pullRequestUrl: pr.url } : {});
+        return { ok: true, url: pr.url };
+      }
     }
   }
 
@@ -382,10 +423,17 @@ export class Engine {
     for (const l of this.threadListeners.get(threadId) ?? []) l(event);
   }
 
-  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status" | "pendingApprovals" | "agent">>) {
+  private updateThread(threadId: string, patch: Partial<Pick<Thread, "title" | "status" | "pendingApprovals" | "agent" | "pullRequestUrl">>) {
     const thread = this.requireThread(threadId);
     const lastSeq = this.threadLogs.get(threadId)?.at(-1)?.seq ?? 0;
     this.appendWorkspace({ type: "thread.upserted", thread: { ...thread, ...patch, lastSeq, updatedAt: now() } });
+  }
+
+  private requireIdleGitThread(threadId: string, op: "commit" | "openPullRequest"): Thread {
+    const thread = this.requireThread(threadId);
+    if (!thread.workspace.path || !this.options.workspaces?.[op]) throw new Error("This thread has no git workspace.");
+    if (this.running.has(threadId)) throw new Error("The agent is still working. Wait for it to finish or stop it first.");
+    return thread;
   }
 
   private requireAgent(project: Project, kind: AgentKind): Agent {

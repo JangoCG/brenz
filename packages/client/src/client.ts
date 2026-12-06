@@ -1,4 +1,13 @@
-import type { Command, CommandResult, Project, Thread, ThreadEvent, WorkspaceEvent, WorkspaceSnapshot } from "@brenz/protocol";
+import type {
+  Command,
+  CommandResult,
+  Project,
+  Thread,
+  ThreadDiff,
+  ThreadEvent,
+  WorkspaceEvent,
+  WorkspaceSnapshot,
+} from "@brenz/protocol";
 import { PROTOCOL_VERSION } from "@brenz/protocol";
 import { type Channel, type ConnectionStatus, Emitter } from "./channel";
 import { Connection } from "./connection";
@@ -176,6 +185,11 @@ export class BrenzClient {
   // --- commands -------------------------------------------------------------
   async dispatch(command: Command): Promise<CommandResult> {
     return this.connection.request({ kind: "command", command });
+  }
+
+  /** Thread's changes vs. its base branch (computed on the runner). */
+  threadDiff(threadId: string): Promise<ThreadDiff> {
+    return this.connection.request({ kind: "threadDiff", threadId });
   }
 
   async pickFolder(): Promise<string | null> {

@@ -14,6 +14,8 @@ import {
   WrenchIcon,
   BotIcon,
   CircleStopIcon,
+  GitCommitHorizontalIcon,
+  GitPullRequestArrowIcon,
 } from "lucide-react";
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -50,6 +52,21 @@ const TimelineRow = memo(function TimelineRow({ item }: { item: TimelineItem }) 
       return <TurnEndRow item={item} />;
     case "approval":
       return <ApprovalRow item={item} />;
+    case "git":
+      return (
+        <div className="flex min-w-0 items-center gap-2 px-1 text-sm text-muted-foreground">
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            {item.url ? <GitPullRequestArrowIcon className="size-4" /> : <GitCommitHorizontalIcon className="size-4" />}
+          </span>
+          {item.url ? (
+            <a href={item.url} target="_blank" rel="noreferrer" className="min-w-0 truncate underline-offset-2 hover:text-foreground hover:underline">
+              {item.text}
+            </a>
+          ) : (
+            <span className="min-w-0 truncate">{item.text}</span>
+          )}
+        </div>
+      );
   }
 });
 

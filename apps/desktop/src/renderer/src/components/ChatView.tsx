@@ -5,7 +5,9 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
+  FileDiffIcon,
   FileEditIcon,
+  GitPullRequestArrowIcon,
   FolderIcon,
   GitBranchIcon,
   LockIcon,
@@ -22,6 +24,7 @@ import { useClientState, useOpenThread, useThreadEvents } from "../state";
 import { BrenzMark } from "./BrenzLogo";
 import { type ApprovalItem, ApprovalPanel } from "./ApprovalPanel";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
+import { DiffPanel } from "./DiffPanel";
 import { Timeline } from "./Timeline";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -43,10 +46,22 @@ export function ChatView({ runner, thread, project }: { runner: Runner; thread: 
   useEffect(() => {
     stickToBottom.current = true;
   }, [thread.id]);
+  const canDiff = Boolean(thread.workspace.path);
+  const [diffOpen, setDiffOpenState] = useState(() => localStorage.getItem(DIFF_OPEN_KEY) === "1");
+  const setDiffOpen = (open: boolean) => {
+    setDiffOpenState(open);
+    localStorage.setItem(DIFF_OPEN_KEY, open ? "1" : "0");
+  };
 
   return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1">
     <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <ChatHeader runner={runner} thread={thread} project={project} />
+      <ChatHeader
+        runner={runner}
+        thread={thread}
+        project={project}
+        diff={canDiff ? { open: diffOpen, toggle: () => setDiffOpen(!diffOpen) } : null}
+      />
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -70,10 +85,24 @@ export function ChatView({ runner, thread, project }: { runner: Runner; thread: 
         started={events.some((e) => e.type === "turn.started")}
       />
     </main>
+    {canDiff && diffOpen ? <DiffPanel client={runner.client} thread={thread} onClose={() => setDiffOpen(false)} /> : null}
+    </div>
   );
 }
 
-function ChatHeader({ runner, thread, project }: { runner: Runner; thread: Thread; project: Project }) {
+const DIFF_OPEN_KEY = "brenz:diffOpen";
+
+function ChatHeader({
+  runner,
+  thread,
+  project,
+  diff,
+}: {
+  runner: Runner;
+  thread: Thread;
+  project: Project;
+  diff: { open: boolean; toggle: () => void } | null;
+}) {
   return (
     <header
       data-chat-header
@@ -82,7 +111,7 @@ function ChatHeader({ runner, thread, project }: { runner: Runner; thread: Threa
         isElectron && "drag-region",
       )}
     >
-      <h1 className="min-w-0 truncate text-sm font-medium text-foreground">{thread.title}</h1>
+      <h1 className="min-w-16 truncate text-sm font-medium text-foreground">{thread.title}</h1>
       <Badge variant="outline" className="shrink-0 gap-1 font-normal text-muted-foreground">
         <FolderIcon className="size-3" />
         {project.name}
@@ -100,8 +129,27 @@ function ChatHeader({ runner, thread, project }: { runner: Runner; thread: Threa
         </Badge>
       ) : null}
       <div className="flex-1" />
-      {thread.workspace.path ? (
-        <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground lg:inline">{thread.workspace.path}</span>
+      {thread.workspace.path && !diff?.open ? (
+        <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground xl:inline">{thread.workspace.path}</span>
+      ) : null}
+      {thread.pullRequestUrl ? (
+        <Button variant="ghost-muted" size="xs" onClick={() => window.open(thread.pullRequestUrl!, "_blank")}>
+          <GitPullRequestArrowIcon />
+          PR #{thread.pullRequestUrl.match(/\/pull\/(\d+)/)?.[1] ?? ""}
+        </Button>
+      ) : null}
+      {diff ? (
+        <Button
+          variant={diff.open ? "outline" : "ghost-muted"}
+          size="xs"
+         
+          data-diff-toggle
+          aria-pressed={diff.open}
+          onClick={diff.toggle}
+        >
+          <FileDiffIcon />
+          Changes
+        </Button>
       ) : null}
     </header>
   );
