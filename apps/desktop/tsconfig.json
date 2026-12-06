@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": { "~/*": ["./src/renderer/src/*"] }
+  },
+  "include": ["src", "electron.vite.config.ts", "vite.web.config.ts"]
+}
