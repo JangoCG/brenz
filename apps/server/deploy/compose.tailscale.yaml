@@ -1,0 +1,27 @@
+# Override for compose.yaml: the runner gets its own machine on your tailnet
+# (MagicDNS name = BRENZ_NAME, default "brenz-runner") and no public port.
+# Create an auth key at https://login.tailscale.com/admin/settings/keys
+#
+#   TS_AUTHKEY=tskey-auth-… docker compose -f compose.yaml -f compose.tailscale.yaml up -d
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    hostname: ${BRENZ_NAME:-brenz-runner}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY to a Tailscale auth key}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+    volumes:
+      - tailscale:/var/lib/tailscale
+
+  brenz:
+    network_mode: service:tailscale
+    hostname: !reset null
+    ports: !reset []
+    depends_on: [tailscale]
+    environment:
+      BRENZ_PUBLIC_URL: ${BRENZ_PUBLIC_URL:-ws://${BRENZ_NAME:-brenz-runner}:4773/ws}
+
+volumes:
+  tailscale:

@@ -67,6 +67,14 @@
           ]
         }
       ]
-    }
+    },
+    "protocols": [
+      {
+        "name": "Brenz",
+        "schemes": [
+          "brenz"
+        ]
+      }
+    ]
   }
 }

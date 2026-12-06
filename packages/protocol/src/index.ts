@@ -400,3 +400,4 @@ export interface ResponseMap {
   pickFolder: { path: string | null };
   threadDiff: ThreadDiff;
 }
+export * from "./pairing";
