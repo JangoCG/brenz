@@ -34,6 +34,36 @@ async function startServer() {
   server = await startWebSocketServer(engine, { port: 0, host: "127.0.0.1", token });
 }
 
+// brenz://pair?… links (printed by `brenz serve`) open the "Connect runner" dialog, filled in.
+let mainWindow: BrowserWindow | null = null;
+let pendingUrl: string | null = process.argv.find((arg) => arg.startsWith("brenz://")) ?? null;
+
+function openBrenzUrl(url: string) {
+  if (!mainWindow || mainWindow.webContents.isLoading()) {
+    pendingUrl = url;
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  mainWindow.webContents.send("brenz:open-url", url);
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on("second-instance", (_event, argv) => {
+  const url = argv.find((arg) => arg.startsWith("brenz://"));
+  if (url) openBrenzUrl(url);
+  else mainWindow?.focus();
+});
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  openBrenzUrl(url);
+});
+if (process.defaultApp) {
+  if (process.argv[1]) app.setAsDefaultProtocolClient("brenz", process.execPath, [process.argv[1]]);
+} else {
+  app.setAsDefaultProtocolClient("brenz");
+}
+
 ipcMain.on("brenz:server-info", (event) => {
   event.returnValue = { serverUrl: `ws://127.0.0.1:${server?.port}/ws`, token, appVersion: app.getVersion() };
 });
@@ -57,7 +87,18 @@ function createWindow() {
       sandbox: false,
     },
   });
+  mainWindow = window;
   window.once("ready-to-show", () => window.show());
+  window.webContents.on("did-finish-load", () => {
+    if (pendingUrl) {
+      const url = pendingUrl;
+      pendingUrl = null;
+      openBrenzUrl(url);
+    }
+  });
+  window.on("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+  });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: "deny" };

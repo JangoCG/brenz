@@ -18,12 +18,14 @@
   },
   "dependencies": {
     "@brenz/protocol": "workspace:*",
+    "qrcode": "^1",
     "ws": "^8.18.3"
   },
   "devDependencies": {
     "@brenz/client": "workspace:*",
     "@types/bun": "latest",
     "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
     "typescript": "^6.0.0"
   },

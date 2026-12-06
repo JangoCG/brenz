@@ -5,4 +5,6 @@ export interface DesktopBridge {
   serverUrl: string;
   token: string;
   appVersion: string;
+  /** brenz:// links the app was opened with (e.g. a runner pairing link). Returns an unsubscribe function. */
+  onOpenUrl?: (listener: (url: string) => void) => () => void;
 }

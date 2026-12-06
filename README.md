@@ -38,13 +38,15 @@ bun run dev          # Electron app with the embedded runner
 bun run dev:web      # same UI in a browser, with an in-page demo runner
 ```
 
-A headless runner on another machine:
+A remote runner on another machine (Linux server, VM), see [docs/remote-runner.md](docs/remote-runner.md):
 
 ```sh
-bun apps/server/src/bin.ts serve --host 0.0.0.0     # prints a token
+curl -fsSL https://brenz.app/install.sh | sh                                  # binary + systemd service
+docker run -d -p 4773:4773 -v brenz:/home/brenz ghcr.io/jangocg/brenz-runner  # or Docker
+bun apps/server/src/bin.ts serve --host 0.0.0.0                               # or from source
 ```
 
-Then in the app: **Connect runner**, enter `hostname:4773` (e.g. the Tailscale name) and the token.
+It prints a pairing link (`brenz://pair?…`) and a QR code. In the app: **Connect runner**, paste the link. Sign the agents in on the runner with `brenz login claude` / `brenz login codex`.
 
 ```sh
 bun run test         # all workspaces via turbo

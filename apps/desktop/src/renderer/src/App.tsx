@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { isElectron } from "~/env";
+import { decodePairing } from "@brenz/protocol";
+import { desktop, isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { AddRunnerDialog } from "./components/AddRunnerDialog";
 import { AddProjectDialog } from "./components/AddProjectDialog";
@@ -29,7 +30,19 @@ export function App() {
   const [selection, setSelection] = useState<Selection | null>(loadSelection);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [addRunnerOpen, setAddRunnerOpen] = useState(false);
+  const [pairingLink, setPairingLink] = useState<string | null>(null);
   const selectedRunner = runners.find((o) => o.id === selection?.runnerId) ?? null;
+
+  // Opening a brenz://pair link (from `brenz serve`) fills in the "Connect runner" dialog.
+  useEffect(
+    () =>
+      desktop?.onOpenUrl?.((url) => {
+        if (!decodePairing(url)) return;
+        setPairingLink(url);
+        setAddRunnerOpen(true);
+      }),
+    [],
+  );
 
   useEffect(() => {
     localStorage.setItem(SELECTED_KEY, JSON.stringify(selection));
@@ -75,7 +88,14 @@ export function App() {
         onOpenChange={setAddProjectOpen}
         onCreated={(runnerId, projectId) => void newThread(runnerId, projectId)}
       />
-      <AddRunnerDialog open={addRunnerOpen} onOpenChange={setAddRunnerOpen} />
+      <AddRunnerDialog
+        open={addRunnerOpen}
+        pairingLink={pairingLink}
+        onOpenChange={(open) => {
+          setAddRunnerOpen(open);
+          if (!open) setPairingLink(null);
+        }}
+      />
     </div>
   );
 }
