@@ -1,0 +1,19 @@
+{
+  "name": "@brenz/web",
+  "private": true,
+  "type": "module",
+  "description": "Brenz landing page (Astro, static)",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "lint": "astro check"
+  },
+  "dependencies": {
+    "astro": "^7.4.14"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "typescript": "^6.0.0"
+  }
+}
