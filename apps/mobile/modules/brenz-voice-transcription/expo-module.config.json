@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BrenzVoiceTranscriptionModule"],
+    "podspecPath": "ios/BrenzVoiceTranscription.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.brenzvoicetranscription.BrenzVoiceTranscriptionModule"]
+  }
+}
