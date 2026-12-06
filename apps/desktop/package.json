@@ -12,7 +12,8 @@
     "build:web": "vite build --config vite.web.config.ts",
     "preview": "electron-vite preview",
     "dist:mac": "electron-vite build && electron-builder --mac",
-    "lint": "tsc -p tsconfig.json"
+    "lint": "tsc -p tsconfig.json",
+    "release:mac": "./scripts/release-mac.sh"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
@@ -54,7 +55,7 @@
     ],
     "directories": {
       "output": "release",
-      "buildResources": "resources"
+      "buildResources": "build"
     },
     "mac": {
       "category": "public.app-category.developer-tools",
@@ -62,11 +63,16 @@
         {
           "target": "dmg",
           "arch": [
-            "arm64",
-            "x64"
+            "arm64"
           ]
         }
-      ]
+      ],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+      "notarize": true,
+      "sign": "./build/sign.cjs"
     },
     "protocols": [
       {
@@ -75,6 +81,10 @@
           "brenz"
         ]
       }
-    ]
+    ],
+    "dmg": {
+      "sign": true,
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    }
   }
 }
