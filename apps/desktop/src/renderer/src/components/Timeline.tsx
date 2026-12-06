@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
+import { ApprovalRow } from "./ApprovalPanel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { Elapsed, formatDuration } from "./RelativeTime";
 import { Spinner } from "./ui/spinner";
@@ -47,6 +48,8 @@ const TimelineRow = memo(function TimelineRow({ item }: { item: TimelineItem }) 
       return <ToolRow item={item} />;
     case "turn-end":
       return <TurnEndRow item={item} />;
+    case "approval":
+      return <ApprovalRow item={item} />;
   }
 });
 
