@@ -15,7 +15,11 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: dev ? "app.brenz.mobile.dev" : "app.brenz.mobile",
     supportsTablet: true,
+    // Local release builds pass BUILD_NUMBER; EAS manages it remotely (eas.json appVersionSource).
+    buildNumber: process.env.BUILD_NUMBER ?? "1",
     infoPlist: {
+      // Only standard HTTPS/TLS from the OS, so no export compliance documents are needed.
+      ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: "Brenz uses the camera to scan the pairing code of your runner.",
       NSMicrophoneUsageDescription: "Brenz uses the microphone for dictating prompts. Speech is transcribed on this device.",
       NSSpeechRecognitionUsageDescription: "Brenz transcribes your dictated prompts on this device.",
