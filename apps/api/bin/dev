@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+
+PORT=3006
+USE_TAILSCALE=0
+USE_PUSH=0
+FOREMAN_ARGS=()
+
+export PORT
+
+if [ -t 1 ]; then
+  c_bar='\033[2m▎\033[0m'    # dim
+  c_label='\033[37m'         # gray
+  c_url='\033[96m'           # cyan
+  c_reset='\033[0m'
+else
+  c_bar='▎' c_label='' c_url='' c_reset=''
+fi
+
+for arg in "$@"; do
+  case $arg in
+    --tailscale) USE_TAILSCALE=1 ;;
+    --push) USE_PUSH=1 ;;
+    --help|-h)
+      cat <<USAGE
+Usage: bin/dev [options]
+
+Starts the Fizzy development processes using foreman.
+
+Options:
+  --tailscale   Expose the dev server via tailscale serve
+  --push        Load push notification credentials from 1Password (implies SaaS mode)
+  -h, --help    Show this help
+
+In SaaS mode a hotcell cell boots beside the server with HOTCELL_ROOT set, and
+attachment processing runs in it — the same position production is in.
+USAGE
+      exit 0
+      ;;
+    *) FOREMAN_ARGS+=("$arg") ;;
+  esac
+done
+
+if [ "$USE_PUSH" = "1" ]; then
+  if [ ! -f tmp/saas.txt ]; then
+    echo "Enabling SaaS mode for push notifications..."
+    ./bin/rails saas:enable
+  fi
+  echo "Loading push credentials from 1Password..."
+  if ! eval "$(BUNDLE_GEMFILE=Gemfile.saas bundle exec push-dev)"; then
+    echo "Error: failed to load push credentials. Are you signed into 1Password?" >&2
+    exit 1
+  fi
+  if [ -z "$APNS_ENCRYPTION_KEY_B64" ] || [ -z "$APNS_KEY_ID" ] || [ -z "$FCM_ENCRYPTION_KEY_B64" ]; then
+    echo "Error: Push credentials not set. Missing APNS_ENCRYPTION_KEY_B64, APNS_KEY_ID, or FCM_ENCRYPTION_KEY_B64." >&2
+    exit 1
+  fi
+fi
+
+if [ -f tmp/oss-config.txt ]; then
+  export OSS_CONFIG=1
+fi
+
+# The cell is SaaS-only, so it lives in saas/Procfile.dev — its gems come from a private repository,
+# and the root Procfile.dev must run for an open-source checkout that can never install them. It runs
+# uncontainerized here: a container cannot receive a descriptor on macOS, where Docker runs a Linux VM
+# and SCM_RIGHTS has nothing meaningful to hand across two kernels.
+PROCFILE=Procfile.dev
+if [ -f tmp/saas.txt ]; then
+  PROCFILE=saas/Procfile.dev
+  export HOTCELL_ROOT=tmp/hotcell
+  if [ ! -f saas/hotcell/Gemfile.lock ]; then
+    echo "Error: the cell has no bundle. Run bin/setup." >&2
+    exit 1
+  fi
+fi
+
+if [ "$USE_TAILSCALE" = "1" ]; then
+  if ! command -v tailscale >/dev/null 2>&1; then
+    echo "Error: tailscale not found" >&2
+    exit 1
+  fi
+
+  TS_STATUS=$(tailscale status --self --json 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    echo "Error: tailscale not logged in" >&2
+    exit 1
+  fi
+
+  TS_HOSTNAME=$(echo "$TS_STATUS" | jq -r '.Self.DNSName | rtrimstr(".")')
+  TS_PORT="4$PORT"
+
+  stop_tailscale() { tailscale serve --https=$TS_PORT off >/dev/null 2>&1; }
+  trap stop_tailscale EXIT INT TERM
+
+  tailscale serve --bg --https=$TS_PORT localhost:$PORT >/dev/null 2>&1
+  if ! tailscale serve status --json 2>/dev/null | jq -e ".TCP.\"$TS_PORT\"" >/dev/null 2>&1; then
+    echo "Error: tailscale serve failed. On Linux, run once: sudo tailscale set --operator=\$USER" >&2
+    exit 1
+  fi
+  DEV_URL="https://$TS_HOSTNAME:$TS_PORT/"
+else
+  DEV_URL="http://app.fizzy.localhost:$PORT/"
+fi
+
+# Not in the bundle, on purpose: it manages the bundle's processes rather than running inside one.
+if ! foreman version >/dev/null 2>&1; then
+  echo "Installing foreman..."
+  gem install foreman
+fi
+
+printf "\n"
+printf " ${c_bar} ${c_label}URL${c_reset}     ${c_url}${DEV_URL}${c_reset}\n"
+printf " ${c_bar} ${c_label}Login${c_reset}   david@example.com\n"
+printf "\n"
+
+# -d ".": foreman roots itself at the Procfile's own directory, which for saas/Procfile.dev would run
+# everything from saas/.
+foreman start -f "$PROCFILE" -d . "${FOREMAN_ARGS[@]}"
