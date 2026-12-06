@@ -40,6 +40,8 @@ export function startWebSocketServer(engine: Engine, options: WebSocketServerOpt
   });
   return new Promise((resolve, reject) => {
     http.once("error", reject);
+    // ws re-emits the server's errors; without a listener a taken port would crash the process.
+    wss.on("error", reject);
     http.listen(options.port, options.host ?? "127.0.0.1", () => {
       const address = http.address();
       const port = typeof address === "object" && address ? address.port : options.port;

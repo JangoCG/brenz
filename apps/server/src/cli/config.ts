@@ -14,6 +14,8 @@ export interface RunnerConfig {
   advertisedUrl?: string;
   /** Extra env for agent CLIs, e.g. CLAUDE_CODE_OAUTH_TOKEN from `brenz login claude`. */
   agentEnv?: Record<string, string>;
+  /** Desktop app only: "Allow phone and other devices" (see remoteAccess.ts). */
+  remoteAccess?: { enabled: boolean; network: "tailscale" | "lan"; port: number };
 }
 
 export function configPath(dataDir: string) {

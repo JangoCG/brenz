@@ -15,14 +15,48 @@ export interface TailscaleSelf {
   ips: string[];
 }
 
+/**
+ * Where the Tailscale CLI lives. On a Mac the App Store / standalone app does not put
+ * `tailscale` on PATH, but the binary inside the app bundle speaks the same CLI.
+ */
+const TAILSCALE_BINARIES = [
+  "tailscale",
+  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+  "/opt/homebrew/bin/tailscale",
+  "/usr/local/bin/tailscale",
+];
+
 /** `tailscale status --json` -> this machine's tailnet name and IPs, or null without Tailscale. */
-export function tailscaleSelf(timeoutMs = 2_000): Promise<TailscaleSelf | null> {
-  return new Promise((resolve) => {
-    execFile("tailscale", ["status", "--json"], { timeout: timeoutMs }, (error, stdout) => {
-      if (error) return resolve(null);
-      resolve(parseTailscaleStatus(stdout));
+export async function tailscaleSelf(timeoutMs = 2_000): Promise<TailscaleSelf | null> {
+  for (const binary of TAILSCALE_BINARIES) {
+    if (binary.startsWith("/") && !existsSync(binary)) continue;
+    const self = await new Promise<TailscaleSelf | null | "missing">((resolve) => {
+      execFile(binary, ["status", "--json"], { timeout: timeoutMs }, (error, stdout) => {
+        if (error) return resolve((error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : parseTailscaleStatus(stdout ?? ""));
+        resolve(parseTailscaleStatus(stdout));
+      });
     });
-  });
+    if (self !== "missing") return self;
+  }
+  // No CLI found: a tailnet address on a network interface still tells us Tailscale is up.
+  const ips = tailnetInterfaceAddresses();
+  return ips.length > 0 ? { dnsName: null, ips } : null;
+}
+
+/** Tailscale hands out IPv4 addresses from 100.64.0.0/10 (CGNAT space). */
+export function isTailnetIPv4(address: string) {
+  const [a, b] = address.split(".").map(Number);
+  return a === 100 && b !== undefined && b >= 64 && b <= 127;
+}
+
+export function tailnetInterfaceAddresses(interfaces = networkInterfaces()): string[] {
+  const ips: string[] = [];
+  for (const addresses of Object.values(interfaces)) {
+    for (const address of addresses ?? []) {
+      if (address.family === "IPv4" && !address.internal && isTailnetIPv4(address.address)) ips.push(address.address);
+    }
+  }
+  return ips;
 }
 
 export function parseTailscaleStatus(json: string): TailscaleSelf | null {
@@ -41,14 +75,23 @@ export function parseTailscaleStatus(json: string): TailscaleSelf | null {
   }
 }
 
-/** First non-internal IPv4 address (home network), or null. */
-export function lanAddress(): string | null {
-  for (const addresses of Object.values(networkInterfaces())) {
+/** First non-internal, private IPv4 address (home network), or null. */
+export function lanAddress(interfaces = networkInterfaces()): string | null {
+  let fallback: string | null = null;
+  for (const addresses of Object.values(interfaces)) {
     for (const address of addresses ?? []) {
-      if (address.family === "IPv4" && !address.internal && !address.address.startsWith("100.")) return address.address;
+      if (address.family !== "IPv4" || address.internal || isTailnetIPv4(address.address)) continue;
+      if (address.address.startsWith("169.254.")) continue; // link-local: no DHCP, nobody can reach it
+      if (isPrivateIPv4(address.address)) return address.address;
+      fallback ??= address.address;
     }
   }
-  return null;
+  return fallback;
+}
+
+export function isPrivateIPv4(address: string) {
+  const [a, b] = address.split(".").map(Number);
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b !== undefined && b >= 16 && b <= 31);
 }
 
 export function inDocker() {
